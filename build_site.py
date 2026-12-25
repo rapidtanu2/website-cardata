@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""catalog.sqlite から /cardata/ 用の完全静的 HTML・検索インデックス・サイトマップを生成する。
+
+  python3 build_site.py --db ~/.local/share/car-catalog/catalog.sqlite --out ./dist
+"""
+import argparse
+import datetime as dt
+import html
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+
+SOURCE_URL_MODEL_RE = re.compile(r"/catalog/[a-z0-9_-]+/([a-z0-9_-]+)/")
+SAFE_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
+SITEMAP_CHUNK_SIZE = 45000
+
+
+def slugify(text: str, fallback: str = "item") -> str:
+    """URL パスとして安全な ASCII スラッグを生成する。"""
+    s = SAFE_SLUG_RE.sub("-", text.lower()).strip("-")
+    return s or fallback
+
+
+def extract_model_slug(row: dict) -> str:
+    """source_url または model_code から車種スラッグを決定する。"""
+    src = row.get("source_url") or ""
+    m = SOURCE_URL_MODEL_RE.search(src)
+    if m:
+        return m.group(1)
+    return slugify(row.get("model_code") or "model")
+
+
+def extract_grade_slug(row: dict) -> str:
+    """不変 spec_id ベースの一意なグレードスラッグを返す。"""
+    return slugify(row["spec_id"], fallback=row["spec_id"])
+
+
+def fmt_price(yen: int | None) -> str:
+    if yen is None:
+        return "-"
+    return f"{yen / 10000:.1f}万円（{yen:,}円）"
+
+
+def fmt_val(val, suffix: str = "") -> str:
+    if val is None or val == "":
+        return "-"
+    return f"{val}{suffix}"
+
+
+def render_page(
+    *,
+    title: str,
+    description: str,
+    base_path: str,
+    breadcrumbs: list[tuple[str, str | None]],
+    body_html: str,
+    extra_scripts: str = "",
+) -> str:
+    """共通レイアウトの HTML5 ドキュメントを生成する。"""
+    bc_parts = []
+    for label, href in breadcrumbs:
+        esc_label = html.escape(label)
+        if href is not None:
+            bc_parts.append(f'<a href="{html.escape(href)}">{esc_label}</a>')
+        else:
+            bc_parts.append(f"<span>{esc_label}</span>")
+    bc_html = " / ".join(bc_parts)
+
+    return f"""<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html.escape(title)} | 自動車スペックDB</title>
+  <meta name="description" content="{html.escape(description)}">
+  <link rel="stylesheet" href="{html.escape(base_path)}/assets/style.css">
+</head>
+<body>
+  <header>
+    <strong><a href="{html.escape(base_path)}/">200kph.online / cardata</a></strong>
+  </header>
+  <main>
+    <nav class="breadcrumb" aria-label="パンくずリスト">{bc_html}</nav>
+    {body_html}
+  </main>
+  <footer>
+    <p>自動車カタログ・スペックデータベース（静的アーカイブ）</p>
+  </footer>
+  {extra_scripts}
+</body>
+</html>
+"""
+
+
+def write_html(out_dir: str, rel_path: str, content: str) -> None:
+    """<out_dir>/<rel_path> を UTF-8 で書き出す。"""
+    full_path = os.path.join(out_dir, rel_path.lstrip("/"))
+    os.makedirs(os.path.dirname(full_path), exist_ok=True)
+    with open(full_path, "w", encoding="utf-8") as fp:
+        fp.write(content)
+
+
+def write_sitemaps(out_dir: str, base_url: str, urls: list[str]) -> list[str]:
+    """sitemap_index.xml と分割 sitemap-N.xml を生成し、作成したファイル名一覧を返す。"""
+    base_url = base_url.rstrip("/")
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%Y-%m-%d")
+    files: list[str] = []
+
+    chunks = [urls[i : i + SITEMAP_CHUNK_SIZE] for i in range(0, max(1, len(urls)), SITEMAP_CHUNK_SIZE)]
+    idx_root = ET.Element("sitemapindex", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
+
+    for i, chunk in enumerate(chunks, start=1):
+        sm_name = f"sitemap-{i}.xml"
+        files.append(sm_name)
+        urlset = ET.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
+        for u in chunk:
+            url_el = ET.SubElement(urlset, "url")
+            ET.SubElement(url_el, "loc").text = f"{base_url}{u}"
+        ET.ElementTree(urlset).write(
+            os.path.join(out_dir, sm_name), encoding="utf-8", xml_declaration=True
+        )
+
+        sm_el = ET.SubElement(idx_root, "sitemap")
+        ET.SubElement(sm_el, "loc").text = f"{base_url}/{sm_name}"
+        ET.SubElement(sm_el, "lastmod").text = today
+
+    files.append("sitemap_index.xml")
+    ET.ElementTree(idx_root).write(
+        os.path.join(out_dir, "sitemap_index.xml"), encoding="utf-8", xml_declaration=True
+    )
+    return files
+
+
+def load_grades(db_path: str) -> tuple[list[dict], dict[str, str]]:
+    """SQLite から grades と makers 名称を読み込む。"""
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        maker_names: dict[str, str] = {}
+        try:
+            for r in conn.execute("SELECT slug, name_ja FROM makers"):
+                maker_names[str(r["slug"])] = str(r["name_ja"])
+        except sqlite3.OperationalError:
+            pass
+
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT spec_id, maker_slug, model_code, grade_name,
+                       sales_start_ym, sales_end_ym, sales_status,
+                       displacement_cc, fuel_type, drive_type, transmission,
+                       msrp_yen, wltc_km_l, jc08_km_l, source_url
+                  FROM grades
+                 ORDER BY maker_slug, model_code, sales_start_ym, grade_name
+                """
+            )
+        ]
+        return rows, maker_names
+    finally:
+        conn.close()
+
+
+def build_site(
+    *,
+    db_path: str,
+    out_dir: str,
+    base_path: str = "/cardata",
+    base_url: str = "https://200kph.online/cardata",
+    assets_src: str | None = None,
+) -> dict[str, int]:
+    """静的サイト全体を生成し、生成件数サマリーを返す。"""
+    base_path = "/" + base_path.strip("/") if base_path.strip("/") else ""
+    grades, maker_names = load_grades(db_path)
+
+    os.makedirs(out_dir, exist_ok=True)
+    if assets_src is None:
+        assets_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+    assets_dst = os.path.join(out_dir, "assets")
+    os.makedirs(assets_dst, exist_ok=True)
+    for fname in ("style.css", "search.js"):
+        src_file = os.path.join(assets_src, fname)
+        if os.path.isfile(src_file):
+            shutil.copy2(src_file, os.path.join(assets_dst, fname))
+
+    # 階層グルーピング
+    by_maker: dict[str, list[dict]] = defaultdict(list)
+    by_maker_model: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    by_maker_code: dict[tuple[str, str], list[dict]] = defaultdict(list)
+
+    for g in grades:
+        maker = g["maker_slug"]
+        m_slug = extract_model_slug(g)
+        g["_model_slug"] = m_slug
+        g["_grade_slug"] = extract_grade_slug(g)
+        by_maker[maker].append(g)
+        by_maker_model[(maker, m_slug)].append(g)
+        by_maker_code[(maker, g["model_code"])].append(g)
+
+    sitemap_urls: list[str] = ["/"]
+    search_items: list[dict] = []
+
+    # 1. トップページ + 検索UI
+    maker_cards = []
+    for maker in sorted(by_maker):
+        label = maker_names.get(maker, maker.upper())
+        cnt = len(by_maker[maker])
+        maker_cards.append(
+            f'<a class="card" href="{html.escape(base_path)}/{html.escape(maker)}/">'
+            f"<strong>{html.escape(label)}</strong><br><span class=\"meta\">{cnt} グレード</span></a>"
+        )
+
+    top_body = f"""
+    <h1>自動車スペックデータベース</h1>
+    <section class="search-box">
+      <label for="cardata-search"><strong>フリーワード検索</strong>（メーカー・車種・型式・グレード）</label>
+      <input id="cardata-search" type="search" data-base="{html.escape(base_path)}" placeholder="例: toyota / E-AT210 / 1.6 GT / カリーナ">
+      <div id="search-results"></div>
+    </section>
+    <h2>メーカー一覧（{len(by_maker)} メーカー / {len(grades)} グレード）</h2>
+    <div class="grid">{''.join(maker_cards) if maker_cards else '<p class="meta">データがありません。</p>'}</div>
+    """
+    write_html(
+        out_dir,
+        "index.html",
+        render_page(
+            title="トップ",
+            description="自動車のメーカー・車種・型式・グレード別スペック検索データベース",
+            base_path=base_path,
+            breadcrumbs=[("トップ", None)],
+            body_html=top_body,
+            extra_scripts=f'<script src="{html.escape(base_path)}/assets/search.js" defer></script>',
+        ),
+    )
+
+    # 2. メーカーページ（車種一覧 ＋ 型式一覧）
+    for maker in sorted(by_maker):
+        maker_label = maker_names.get(maker, maker.upper())
+        sitemap_urls.append(f"/{maker}/")
+
+        models_for_maker = sorted(
+            {m_slug for (mk, m_slug) in by_maker_model if mk == maker}
+        )
+        codes_for_maker = sorted(
+            {code for (mk, code) in by_maker_code if mk == maker}
+        )
+
+        model_links = [
+            f'<a class="card" href="{html.escape(base_path)}/{html.escape(maker)}/{html.escape(ms)}/">'
+            f"<strong>{html.escape(ms)}</strong><br><span class=\"meta\">{len(by_maker_model[(maker, ms)])} グレード</span></a>"
+            for ms in models_for_maker
+        ]
+        code_links = [
+            f'<a class="card" href="{html.escape(base_path)}/{html.escape(maker)}/code/{html.escape(slugify(code, code))}/">'
+            f"<strong>{html.escape(code)}</strong><br><span class=\"meta\">{len(by_maker_code[(maker, code)])} グレード</span></a>"
+            for code in codes_for_maker
+        ]
+
+        maker_body = f"""
+        <h1>{html.escape(maker_label)} の車種・型式一覧</h1>
+        <h2>車種から探す（{len(models_for_maker)} 車種）</h2>
+        <div class="grid">{''.join(model_links)}</div>
+        <h2>型式から探す（{len(codes_for_maker)} 型式）</h2>
+        <div class="grid">{''.join(code_links)}</div>
+        """
+        write_html(
+            out_dir,
+            f"{maker}/index.html",
+            render_page(
+                title=f"{maker_label} 車種・型式一覧",
+                description=f"{maker_label} の車種別・型式別スペック一覧",
+                base_path=base_path,
+                breadcrumbs=[("トップ", f"{base_path}/"), (maker_label, None)],
+                body_html=maker_body,
+            ),
+        )
+
+        # 3A. 車種ページ + 4A. グレード個別ページ
+        for m_slug in models_for_maker:
+            m_grades = by_maker_model[(maker, m_slug)]
+            sitemap_urls.append(f"/{maker}/{m_slug}/")
+            search_items.append(
+                {"t": f"{maker_label} {m_slug}", "s": f"{len(m_grades)}グレード", "p": f"/{maker}/{m_slug}/"}
+            )
+
+            rows_html = []
+            for g in m_grades:
+                g_slug = g["_grade_slug"]
+                g_url = f"{base_path}/{maker}/{m_slug}/{g_slug}/"
+                code_slug = slugify(g["model_code"], g["model_code"])
+                c_url = f"{base_path}/{maker}/code/{code_slug}/"
+                rows_html.append(
+                    f"<tr>"
+                    f'<td><a href="{html.escape(g_url)}">{html.escape(g["grade_name"])}</a></td>'
+                    f'<td><a href="{html.escape(c_url)}">{html.escape(g["model_code"])}</a></td>'
+                    f"<td>{html.escape(g['sales_start_ym'] or '-')}</td>"
+                    f"<td>{html.escape(fmt_val(g['displacement_cc'], 'cc'))}</td>"
+                    f"<td>{html.escape(fmt_val(g['drive_type']))}</td>"
+                    f"<td>{html.escape(fmt_val(g['transmission']))}</td>"
+                    f"</tr>"
+                )
+
+                # グレード個別ページ
+                sitemap_urls.append(f"/{maker}/{m_slug}/{g_slug}/")
+                search_items.append(
+                    {
+                        "t": f"{maker_label} {m_slug} {g['grade_name']}",
+                        "s": f"{g['model_code']} / {g['sales_start_ym'] or '-'}",
+                        "p": f"/{maker}/{m_slug}/{g_slug}/",
+                    }
+                )
+                grade_body = f"""
+                <h1>{html.escape(maker_label)} {html.escape(m_slug)} {html.escape(g['grade_name'])}</h1>
+                <p class="meta">spec_id: {html.escape(g['spec_id'])}</p>
+                <table>
+                  <tr><th>メーカー</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/">{html.escape(maker_label)}</a></td></tr>
+                  <tr><th>車種</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/{html.escape(m_slug)}/">{html.escape(m_slug)}</a></td></tr>
+                  <tr><th>型式</th><td><a href="{html.escape(c_url)}">{html.escape(g['model_code'])}</a></td></tr>
+                  <tr><th>グレード名</th><td>{html.escape(g['grade_name'])}</td></tr>
+                  <tr><th>販売開始年月</th><td>{html.escape(g['sales_start_ym'] or '-')}</td></tr>
+                  <tr><th>販売終了年月</th><td>{html.escape(g['sales_end_ym'] or '-')}</td></tr>
+                  <tr><th>販売状態</th><td>{html.escape(g['sales_status'])}</td></tr>
+                  <tr><th>総排気量</th><td>{html.escape(fmt_val(g['displacement_cc'], ' cc'))}</td></tr>
+                  <tr><th>使用燃料</th><td>{html.escape(fmt_val(g['fuel_type']))}</td></tr>
+                  <tr><th>駆動方式</th><td>{html.escape(fmt_val(g['drive_type']))}</td></tr>
+                  <tr><th>トランスミッション</th><td>{html.escape(fmt_val(g['transmission']))}</td></tr>
+                  <tr><th>新車価格</th><td>{html.escape(fmt_price(g['msrp_yen']))}</td></tr>
+                  <tr><th>燃費（WLTC）</th><td>{html.escape(fmt_val(g['wltc_km_l'], ' km/L'))}</td></tr>
+                  <tr><th>燃費（JC08）</th><td>{html.escape(fmt_val(g['jc08_km_l'], ' km/L'))}</td></tr>
+                </table>
+                """
+                write_html(
+                    out_dir,
+                    f"{maker}/{m_slug}/{g_slug}/index.html",
+                    render_page(
+                        title=f"{maker_label} {m_slug} {g['grade_name']} ({g['model_code']})",
+                        description=f"{maker_label} {m_slug} {g['grade_name']}（型式 {g['model_code']}）のスペック諸元",
+                        base_path=base_path,
+                        breadcrumbs=[
+                            ("トップ", f"{base_path}/"),
+                            (maker_label, f"{base_path}/{maker}/"),
+                            (m_slug, f"{base_path}/{maker}/{m_slug}/"),
+                            (g["grade_name"], None),
+                        ],
+                        body_html=grade_body,
+                    ),
+                )
+
+            model_body = f"""
+            <h1>{html.escape(maker_label)} {html.escape(m_slug)} グレード一覧（{len(m_grades)} 件）</h1>
+            <table>
+              <tr><th>グレード</th><th>型式</th><th>発売年月</th><th>排気量</th><th>駆動</th><th>ミッション</th></tr>
+              {''.join(rows_html)}
+            </table>
+            """
+            write_html(
+                out_dir,
+                f"{maker}/{m_slug}/index.html",
+                render_page(
+                    title=f"{maker_label} {m_slug} グレード一覧",
+                    description=f"{maker_label} {m_slug} の全グレード・型式一覧",
+                    base_path=base_path,
+                    breadcrumbs=[
+                        ("トップ", f"{base_path}/"),
+                        (maker_label, f"{base_path}/{maker}/"),
+                        (m_slug, None),
+                    ],
+                    body_html=model_body,
+                ),
+            )
+
+        # 3B. メーカー/型式ページ
+        for code in codes_for_maker:
+            c_grades = by_maker_code[(maker, code)]
+            code_slug = slugify(code, code)
+            sitemap_urls.append(f"/{maker}/code/{code_slug}/")
+            search_items.append(
+                {"t": f"{maker_label} {code}", "s": f"型式 ({len(c_grades)}グレード)", "p": f"/{maker}/code/{code_slug}/"}
+            )
+
+            c_rows = []
+            for g in c_grades:
+                g_url = f"{base_path}/{maker}/{g['_model_slug']}/{g['_grade_slug']}/"
+                c_rows.append(
+                    f"<tr>"
+                    f'<td><a href="{html.escape(g_url)}">{html.escape(g["grade_name"])}</a></td>'
+                    f"<td>{html.escape(g['_model_slug'])}</td>"
+                    f"<td>{html.escape(g['sales_start_ym'] or '-')}</td>"
+                    f"<td>{html.escape(fmt_val(g['displacement_cc'], 'cc'))}</td>"
+                    f"<td>{html.escape(fmt_val(g['drive_type']))}</td>"
+                    f"<td>{html.escape(fmt_val(g['transmission']))}</td>"
+                    f"</tr>"
+                )
+            code_body = f"""
+            <h1>{html.escape(maker_label)} 型式 {html.escape(code)}（{len(c_grades)} グレード）</h1>
+            <table>
+              <tr><th>グレード</th><th>車種</th><th>発売年月</th><th>排気量</th><th>駆動</th><th>ミッション</th></tr>
+              {''.join(c_rows)}
+            </table>
+            """
+            write_html(
+                out_dir,
+                f"{maker}/code/{code_slug}/index.html",
+                render_page(
+                    title=f"{maker_label} {code} スペック・グレード一覧",
+                    description=f"{maker_label} 型式 {code} に該当するグレード一覧",
+                    base_path=base_path,
+                    breadcrumbs=[
+                        ("トップ", f"{base_path}/"),
+                        (maker_label, f"{base_path}/{maker}/"),
+                        (f"型式 {code}", None),
+                    ],
+                    body_html=code_body,
+                ),
+            )
+
+    # 検索インデックス + サイトマップ出力
+    with open(os.path.join(assets_dst, "search-index.json"), "w", encoding="utf-8") as fp:
+        json.dump(search_items, fp, ensure_ascii=False, separators=(",", ":"))
+
+    sitemap_files = write_sitemaps(out_dir, base_url, sitemap_urls)
+    return {
+        "makers": len(by_maker),
+        "models": len(by_maker_model),
+        "model_codes": len(by_maker_code),
+        "grades": len(grades),
+        "pages": len(sitemap_urls),
+        "sitemaps": len(sitemap_files),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="/cardata/ 静的サイトジェネレーター")
+    parser.add_argument(
+        "--db",
+        default=os.path.expanduser("~/.local/share/car-catalog/catalog.sqlite"),
+        help="入力 catalog.sqlite パス",
+    )
+    parser.add_argument("--out", default="./dist", help="静的ファイル出力先ディレクトリ")
+    parser.add_argument("--base-path", default="/cardata", help="公開ベースパス")
+    parser.add_argument("--base-url", default="https://200kph.online/cardata", help="サイトマップ用公開URL")
+    args = parser.parse_args()
+
+    stats = build_site(
+        db_path=args.db,
+        out_dir=args.out,
+        base_path=args.base_path,
+        base_url=args.base_url,
+    )
+    print(f"build ok: {stats}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
