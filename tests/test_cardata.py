@@ -104,9 +104,19 @@ class TestBuildAndDeploy(unittest.TestCase):
             for hot in ("AE86", "RPS13", "PP1", "EG6", "JZA80"):
                 self.assertIn(f"?q={hot}", top_html)
 
-            # 日本語車種名が表示されること
+            # 日本語車種名・テーブル絞り込み・canonical・JSON-LD が含まれること
             with open(os.path.join(out_dir, "toyota", "carina", "index.html"), encoding="utf-8") as fp:
-                self.assertIn("トヨタ カリーナ", fp.read())
+                model_html = fp.read()
+                self.assertIn("トヨタ カリーナ", model_html)
+                self.assertIn('id="grade-filter"', model_html)
+                self.assertIn('rel="canonical" href="https://200kph.online/cardata/toyota/carina/"', model_html)
+                self.assertIn('"@type": "BreadcrumbList"', model_html)
+
+            with open(os.path.join(out_dir, "toyota", "carina", "spec_111111111111", "index.html"), encoding="utf-8") as fp:
+                grade_html = fp.read()
+                self.assertIn('"@type": "Car"', grade_html)
+                self.assertIn('property="og:title"', grade_html)
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, "assets", "table-tools.js")))
             self.assertTrue(any("カリーナ" in item["t"] for item in idx))
 
             # サイトマップ XML が妥当であること

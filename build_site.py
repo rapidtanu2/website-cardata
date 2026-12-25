@@ -97,17 +97,44 @@ def render_page(
     base_path: str,
     breadcrumbs: list[tuple[str, str | None]],
     body_html: str,
+    canonical_url: str = "",
+    json_ld: list[dict] | None = None,
     extra_scripts: str = "",
 ) -> str:
     """共通レイアウトの HTML5 ドキュメントを生成する。"""
     bc_parts = []
-    for label, href in breadcrumbs:
+    origin = ""
+    if canonical_url:
+        m_org = re.match(r"^(https?://[^/]+)", canonical_url)
+        if m_org:
+            origin = m_org.group(1)
+
+    bc_ld_items = []
+    for pos, (label, href) in enumerate(breadcrumbs, start=1):
         esc_label = html.escape(label)
         if href is not None:
             bc_parts.append(f'<a href="{html.escape(href)}">{esc_label}</a>')
+            item_url = f"{origin}{href}" if origin and href.startswith("/") else href
         else:
             bc_parts.append(f"<span>{esc_label}</span>")
+            item_url = canonical_url or ""
+        if item_url:
+            bc_ld_items.append({"@type": "ListItem", "position": pos, "name": label, "item": item_url})
     bc_html = " / ".join(bc_parts)
+
+    ld_blocks = []
+    if bc_ld_items:
+        ld_blocks.append({"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": bc_ld_items})
+    if json_ld:
+        ld_blocks.extend(json_ld)
+
+    ld_tags = "".join(
+        f'\n  <script type="application/ld+json">{json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")}</script>'
+        for obj in ld_blocks
+    )
+
+    canonical_tag = f'\n  <link rel="canonical" href="{html.escape(canonical_url)}">' if canonical_url else ""
+    og_url_tag = f'\n  <meta property="og:url" content="{html.escape(canonical_url)}">' if canonical_url else ""
 
     return f"""<!doctype html>
 <html lang="ja">
@@ -115,10 +142,15 @@ def render_page(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{html.escape(title)} | 自動車スペックDB</title>
-  <meta name="description" content="{html.escape(description)}">
+  <meta name="description" content="{html.escape(description)}">{canonical_tag}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="200kph.online / cardata">
+  <meta property="og:title" content="{html.escape(title)} | 自動車スペックDB">
+  <meta property="og:description" content="{html.escape(description)}">{og_url_tag}
+  <meta name="twitter:card" content="summary">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="{html.escape(base_path)}/assets/style.css">
+  <link rel="stylesheet" href="{html.escape(base_path)}/assets/style.css">{ld_tags}
 </head>
 <body>
   <header>
@@ -219,6 +251,7 @@ def build_site(
 ) -> dict[str, int]:
     """静的サイト全体を生成し、生成件数サマリーを返す。"""
     base_path = "/" + base_path.strip("/") if base_path.strip("/") else ""
+    base_url = base_url.rstrip("/")
     grades, maker_names = load_grades(db_path)
 
     os.makedirs(out_dir, exist_ok=True)
@@ -226,7 +259,7 @@ def build_site(
         assets_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
     assets_dst = os.path.join(out_dir, "assets")
     os.makedirs(assets_dst, exist_ok=True)
-    for fname in ("style.css", "search.js"):
+    for fname in ("style.css", "search.js", "table-tools.js"):
         src_file = os.path.join(assets_src, fname)
         if os.path.isfile(src_file):
             shutil.copy2(src_file, os.path.join(assets_dst, fname))
@@ -282,6 +315,7 @@ def build_site(
             base_path=base_path,
             breadcrumbs=[("トップ", None)],
             body_html=top_body,
+            canonical_url=f"{base_url}/",
             extra_scripts=f'<script src="{html.escape(base_path)}/assets/search.js" defer></script>',
         ),
     )
@@ -330,6 +364,7 @@ def build_site(
                 base_path=base_path,
                 breadcrumbs=[("トップ", f"{base_path}/"), (maker_label, None)],
                 body_html=maker_body,
+                canonical_url=f"{base_url}/{maker}/",
             ),
         )
 
@@ -388,6 +423,23 @@ def build_site(
                   <tr><th>燃費（JC08）</th><td>{html.escape(fmt_val(g['jc08_km_l'], ' km/L'))}</td></tr>
                 </table>
                 """
+                car_ld = {
+                    "@context": "https://schema.org",
+                    "@type": "Car",
+                    "name": f"{maker_label} {m_label} {g['grade_name']}",
+                    "manufacturer": {"@type": "Organization", "name": maker_label},
+                    "model": g["model_code"],
+                    "url": f"{base_url}/{maker}/{m_slug}/{g_slug}/",
+                }
+                if g["sales_start_ym"]:
+                    car_ld["vehicleModelDate"] = g["sales_start_ym"]
+                if g["fuel_type"]:
+                    car_ld["fuelType"] = g["fuel_type"]
+                if g["transmission"]:
+                    car_ld["vehicleTransmission"] = g["transmission"]
+                if g["drive_type"]:
+                    car_ld["driveWheelConfiguration"] = g["drive_type"]
+
                 write_html(
                     out_dir,
                     f"{maker}/{m_slug}/{g_slug}/index.html",
@@ -402,15 +454,18 @@ def build_site(
                             (g["grade_name"], None),
                         ],
                         body_html=grade_body,
+                        canonical_url=f"{base_url}/{maker}/{m_slug}/{g_slug}/",
+                        json_ld=[car_ld],
                     ),
                 )
 
             model_body = f"""
             <h1>{html.escape(maker_label)} {html.escape(m_label)} グレード一覧（{len(m_grades)} 件）</h1>
-            <table>
-              <tr><th>グレード</th><th>型式</th><th>発売年月</th><th>排気量</th><th>駆動</th><th>ミッション</th></tr>
-              {''.join(rows_html)}
-            </table>
+            <div class="filter-bar"><input id="grade-filter" type="search" placeholder="表内を絞り込み（例: 4WD / MT / 1.6）"></div>
+            <div class="table-wrap"><table class="sortable">
+              <thead><tr><th data-sort="str">グレード</th><th data-sort="str">型式</th><th data-sort="str">発売年月</th><th data-sort="num">排気量</th><th data-sort="str">駆動</th><th data-sort="str">ミッション</th></tr></thead>
+              <tbody>{''.join(rows_html)}</tbody>
+            </table></div>
             """
             write_html(
                 out_dir,
@@ -425,6 +480,8 @@ def build_site(
                         (m_label, None),
                     ],
                     body_html=model_body,
+                    canonical_url=f"{base_url}/{maker}/{m_slug}/",
+                    extra_scripts=f'<script src="{html.escape(base_path)}/assets/table-tools.js" defer></script>',
                 ),
             )
 
@@ -453,10 +510,11 @@ def build_site(
                 )
             code_body = f"""
             <h1>{html.escape(maker_label)} 型式 {html.escape(code)}（{len(c_grades)} グレード）</h1>
-            <table>
-              <tr><th>グレード</th><th>車種</th><th>発売年月</th><th>排気量</th><th>駆動</th><th>ミッション</th></tr>
-              {''.join(c_rows)}
-            </table>
+            <div class="filter-bar"><input id="grade-filter" type="search" placeholder="表内を絞り込み（例: 4WD / MT / 1.6）"></div>
+            <div class="table-wrap"><table class="sortable">
+              <thead><tr><th data-sort="str">グレード</th><th data-sort="str">車種</th><th data-sort="str">発売年月</th><th data-sort="num">排気量</th><th data-sort="str">駆動</th><th data-sort="str">ミッション</th></tr></thead>
+              <tbody>{''.join(c_rows)}</tbody>
+            </table></div>
             """
             write_html(
                 out_dir,
@@ -471,6 +529,8 @@ def build_site(
                         (f"型式 {code}", None),
                     ],
                     body_html=code_body,
+                    canonical_url=f"{base_url}/{maker}/code/{code_slug}/",
+                    extra_scripts=f'<script src="{html.escape(base_path)}/assets/table-tools.js" defer></script>',
                 ),
             )
 
