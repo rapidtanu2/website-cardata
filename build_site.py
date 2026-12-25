@@ -496,6 +496,30 @@ def build_site(
                 comfort_dict = extra.get("comfort") or {}
                 comfort_str = "、".join(f"{k}: {v}" for k, v in comfort_dict.items()) if comfort_dict else "-"
 
+                pwr_str = fmt_val(extra.get("power_weight_ratio"), " kg/ps")
+                twr_str = fmt_val(extra.get("torque_weight_ratio"), " kg/kg・m")
+                accel_str = fmt_val(extra.get("accel_0_100_sec"), " 秒")
+                top_spd_str = fmt_val(extra.get("top_speed_kmh"), " km/h")
+
+                km77_spd = fmt_val(extra.get("km77_elk_kmh"), " km/h")
+                km77_url = extra.get("km77_url")
+                km77_html = (
+                    f'{html.escape(km77_spd)} (<a href="{html.escape(km77_url)}" target="_blank" rel="noopener">km77</a>)'
+                    if km77_url
+                    else html.escape(km77_spd)
+                )
+
+                ncap_stars = extra.get("ncap_stars")
+                ncap_score = extra.get("ncap_score")
+                ncap_url = extra.get("ncap_url")
+                star_txt = ("★" * int(ncap_stars) + f" ({ncap_stars})") if ncap_stars else "-"
+                ncap_parts = [star_txt]
+                if ncap_score:
+                    ncap_parts.append(f"スコア: {ncap_score}")
+                ncap_body = html.escape(" / ".join(ncap_parts))
+                if ncap_url:
+                    ncap_body += f' (<a href="{html.escape(ncap_url)}" target="_blank" rel="noopener">評価ページ</a>)'
+
                 grade_body = f"""
                 <h1>{html.escape(maker_label)} {html.escape(m_label)} {html.escape(g['grade_name'])}</h1>
                 <p class="meta">spec_id: {html.escape(g['spec_id'])}</p>
@@ -524,6 +548,8 @@ def build_site(
                   <tr><th>総排気量</th><td>{html.escape(fmt_val(g['displacement_cc'], ' cc'))}</td></tr>
                   <tr><th>最高出力</th><td>{html.escape(fmt_val(g.get('max_power')))}</td></tr>
                   <tr><th>最大トルク</th><td>{html.escape(fmt_val(g.get('max_torque')))}</td></tr>
+                  <tr><th>パワーウェイトレシオ / トルクウェイトレシオ</th><td>{html.escape(pwr_str)} / {html.escape(twr_str)}</td></tr>
+                  <tr><th>0-100km/h 加速 / 最高速度</th><td>{html.escape(accel_str)} / {html.escape(top_spd_str)}</td></tr>
                   <tr><th>内径×行程 / 圧縮比</th><td>{html.escape(extra.get('bore_stroke') or '-')} / {html.escape(extra.get('compression_ratio') or '-')}</td></tr>
                   <tr><th>使用燃料 / タンク容量</th><td>{html.escape(fmt_val(g['fuel_type']))} / {html.escape(fmt_val(g.get('fuel_tank_l'), ' L'))}</td></tr>
                   <tr><th>駆動方式 / LSD</th><td>{html.escape(fmt_val(g['drive_type']))} / {html.escape(extra.get('lsd') or '-')}</td></tr>
@@ -541,7 +567,7 @@ def build_site(
                   <tr><th>最大積載量 / 定員 / 列数</th><td>{html.escape(fmt_val(extra.get('max_payload_kg'), ' kg'))} / {html.escape(fmt_val(g.get('seating_capacity'), ' 名'))} / {html.escape(extra.get('seat_rows') or '-')}</td></tr>
                   <tr><th>最小回転半径</th><td>{html.escape(fmt_val(g.get('turning_radius_m'), ' m'))}</td></tr>
                   <tr><th>サスペンション（前 / 後）</th><td>{html.escape(susp_str)}（{html.escape(ind_str)}）</td></tr>
-                  <tr><th>ステアリング / パワステ</th><td>{html.escape(extra.get('steering_gear') or '-')} / {html.escape(extra.get('power_steering') or '-')}（VGS/VGRS: {html.escape(extra.get('vgs_vgrs') or '-')}）</td></tr>
+                  <tr><th>ステアリング / パワステ</th><td>{html.escape(extra.get('steering_gear') or '-')} / {html.escape(extra.get('power_steering') or '-')}（ハンドル位置: {html.escape(extra.get('steering_position') or '-')} / VGS/VGRS: {html.escape(extra.get('vgs_vgrs') or '-')}）</td></tr>
                   <tr><th>ブレーキ（前 / 後）</th><td>{html.escape(brk_str)}</td></tr>
                   <tr><th>タイヤサイズ</th><td>{html.escape(tire_str)}</td></tr>
                   <tr><th>ホイールサイズ</th><td>{html.escape(fmt_val(g.get('wheel_size')))}</td></tr>
@@ -554,6 +580,8 @@ def build_site(
                   <tr><th>スライドドア</th><td>{html.escape(extra.get('power_slide_door') or '-')}</td></tr>
                   <tr><th>快適・外装装備</th><td>{html.escape(comfort_str)}</td></tr>
                   <tr><th>先進安全装備（ADAS）</th><td>{html.escape(adas_str)}</td></tr>
+                  <tr><th>自動車アセスメント（JNCAP等）</th><td>{ncap_body}</td></tr>
+                  <tr><th>km77 エルクテスト</th><td>{km77_html}</td></tr>
                 </table>
                 """
                 car_ld = {
