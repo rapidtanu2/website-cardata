@@ -244,6 +244,7 @@ def load_grades(db_path: str) -> tuple[list[dict], dict[str, str]]:
             "wheel_size",
             "fuel_tank_l",
             "seating_capacity",
+            "extra_specs_json",
         ]
         extra_select = ", ".join(
             f"g.{c}" if c in grade_cols else f"NULL AS {c}" for c in extra_cols
@@ -466,10 +467,41 @@ def build_site(
                 else:
                     tire_str = tire_f or tire_r or "-"
 
+                extra: dict = {}
+                if g.get("extra_specs_json"):
+                    try:
+                        extra = json.loads(g["extra_specs_json"])
+                    except Exception:
+                        extra = {}
+
+                tags_html = ""
+                if extra.get("feature_tags"):
+                    tag_chips = " ".join(
+                        f'<span class="spec-tag">{html.escape(str(t))}</span>'
+                        for t in extra["feature_tags"]
+                    )
+                    tags_html = f'<div class="spec-tags">{tag_chips}</div>'
+
+                ind_val = extra.get("four_wheel_independent")
+                ind_str = "四輪独立" if ind_val is True else ("非独立（トーションビーム/リジッド等）" if ind_val is False else "-")
+                susp_f = extra.get("suspension_front")
+                susp_r = extra.get("suspension_rear")
+                susp_str = f"前: {susp_f or '-'} / 後: {susp_r or '-'}" if (susp_f or susp_r) else "-"
+                brk_f = extra.get("brake_front")
+                brk_r = extra.get("brake_rear")
+                brk_str = f"前: {brk_f or '-'} / 後: {brk_r or '-'}" if (brk_f or brk_r) else "-"
+
+                adas_dict = extra.get("adas") or {}
+                adas_str = "、".join(f"{k}: {v}" for k, v in adas_dict.items()) if adas_dict else "-"
+                comfort_dict = extra.get("comfort") or {}
+                comfort_str = "、".join(f"{k}: {v}" for k, v in comfort_dict.items()) if comfort_dict else "-"
+
                 grade_body = f"""
                 <h1>{html.escape(maker_label)} {html.escape(m_label)} {html.escape(g['grade_name'])}</h1>
                 <p class="meta">spec_id: {html.escape(g['spec_id'])}</p>
+                {tags_html}
                 {m_photo_html}
+                <h2>基本・区分・ボディ</h2>
                 <table>
                   <tr><th>メーカー</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/">{html.escape(maker_label)}</a></td></tr>
                   <tr><th>車種</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/{html.escape(m_slug)}/">{html.escape(m_label)}</a></td></tr>
@@ -479,27 +511,49 @@ def build_site(
                   <tr><th>販売開始年月</th><td>{html.escape(g['sales_start_ym'] or '-')}</td></tr>
                   <tr><th>販売終了年月</th><td>{html.escape(g['sales_end_ym'] or '-')}</td></tr>
                   <tr><th>販売状態</th><td>{html.escape(g['sales_status'])}</td></tr>
+                  <tr><th>用途・ナンバー区分</th><td>{html.escape(extra.get('usage_type') or '-')} / {html.escape(extra.get('number_plate') or '-')}</td></tr>
+                  <tr><th>ボディタイプ / ドア数</th><td>{html.escape(extra.get('body_type') or '-')} / {html.escape(extra.get('doors') or '-')}</td></tr>
+                  <tr><th>新車価格</th><td>{html.escape(fmt_price(g['msrp_yen']))}</td></tr>
+                </table>
+                <h2>パワートレイン・走行性能</h2>
+                <table>
                   <tr><th>エンジン型式</th><td>{html.escape(fmt_val(g.get('engine_code')))}</td></tr>
                   <tr><th>エンジン種類</th><td>{html.escape(fmt_val(g.get('engine_type')))}</td></tr>
                   <tr><th>過給器</th><td>{html.escape(fmt_val(g.get('turbo_type')))}</td></tr>
+                  <tr><th>ハイブリッド種別</th><td>{html.escape(extra.get('hybrid_type') or '-')}</td></tr>
                   <tr><th>総排気量</th><td>{html.escape(fmt_val(g['displacement_cc'], ' cc'))}</td></tr>
                   <tr><th>最高出力</th><td>{html.escape(fmt_val(g.get('max_power')))}</td></tr>
                   <tr><th>最大トルク</th><td>{html.escape(fmt_val(g.get('max_torque')))}</td></tr>
-                  <tr><th>使用燃料</th><td>{html.escape(fmt_val(g['fuel_type']))}</td></tr>
-                  <tr><th>燃料タンク容量</th><td>{html.escape(fmt_val(g.get('fuel_tank_l'), ' L'))}</td></tr>
-                  <tr><th>駆動方式</th><td>{html.escape(fmt_val(g['drive_type']))}</td></tr>
-                  <tr><th>トランスミッション</th><td>{html.escape(fmt_val(g['transmission']))}</td></tr>
+                  <tr><th>内径×行程 / 圧縮比</th><td>{html.escape(extra.get('bore_stroke') or '-')} / {html.escape(extra.get('compression_ratio') or '-')}</td></tr>
+                  <tr><th>使用燃料 / タンク容量</th><td>{html.escape(fmt_val(g['fuel_type']))} / {html.escape(fmt_val(g.get('fuel_tank_l'), ' L'))}</td></tr>
+                  <tr><th>駆動方式 / LSD</th><td>{html.escape(fmt_val(g['drive_type']))} / {html.escape(extra.get('lsd') or '-')}</td></tr>
+                  <tr><th>トランスミッション</th><td>{html.escape(fmt_val(g['transmission']))}（位置: {html.escape(extra.get('shift_position') or '-')} / マニュアルモード: {html.escape(extra.get('manual_mode') or '-')}）</td></tr>
+                  <tr><th>燃費（WLTC / JC08 / 10・15）</th><td>{html.escape(fmt_val(g['wltc_km_l'], ' km/L'))} / {html.escape(fmt_val(g['jc08_km_l'], ' km/L'))} / {html.escape(fmt_val(g.get('fuel_10_15_km_l'), ' km/L'))}</td></tr>
+                </table>
+                <h2>寸法・重量・足回り・操舵</h2>
+                <table>
                   <tr><th>全長 × 全幅 × 全高</th><td>{html.escape(dim_str)}</td></tr>
+                  <tr><th>室内（長×幅×高）</th><td>{html.escape(extra.get('interior_dim') or '-')}</td></tr>
                   <tr><th>ホイールベース</th><td>{html.escape(wb_str)}</td></tr>
-                  <tr><th>車両重量</th><td>{html.escape(wt_str)}</td></tr>
+                  <tr><th>トレッド（前/後）</th><td>{html.escape(extra.get('tread_f_r') or '-')}</td></tr>
+                  <tr><th>最低地上高</th><td>{html.escape(extra.get('ground_clearance') or '-')}</td></tr>
+                  <tr><th>車両重量 / 総重量</th><td>{html.escape(wt_str)} / {html.escape(fmt_val(extra.get('gross_weight_kg'), ' kg'))}</td></tr>
+                  <tr><th>最大積載量 / 定員 / 列数</th><td>{html.escape(fmt_val(extra.get('max_payload_kg'), ' kg'))} / {html.escape(fmt_val(g.get('seating_capacity'), ' 名'))} / {html.escape(extra.get('seat_rows') or '-')}</td></tr>
                   <tr><th>最小回転半径</th><td>{html.escape(fmt_val(g.get('turning_radius_m'), ' m'))}</td></tr>
+                  <tr><th>サスペンション（前 / 後）</th><td>{html.escape(susp_str)}（{html.escape(ind_str)}）</td></tr>
+                  <tr><th>ステアリング / パワステ</th><td>{html.escape(extra.get('steering_gear') or '-')} / {html.escape(extra.get('power_steering') or '-')}（VGS/VGRS: {html.escape(extra.get('vgs_vgrs') or '-')}）</td></tr>
+                  <tr><th>ブレーキ（前 / 後）</th><td>{html.escape(brk_str)}</td></tr>
                   <tr><th>タイヤサイズ</th><td>{html.escape(tire_str)}</td></tr>
                   <tr><th>ホイールサイズ</th><td>{html.escape(fmt_val(g.get('wheel_size')))}</td></tr>
-                  <tr><th>乗車定員</th><td>{html.escape(fmt_val(g.get('seating_capacity'), ' 名'))}</td></tr>
-                  <tr><th>新車価格</th><td>{html.escape(fmt_price(g['msrp_yen']))}</td></tr>
-                  <tr><th>燃費（WLTC）</th><td>{html.escape(fmt_val(g['wltc_km_l'], ' km/L'))}</td></tr>
-                  <tr><th>燃費（JC08）</th><td>{html.escape(fmt_val(g['jc08_km_l'], ' km/L'))}</td></tr>
-                  <tr><th>燃費（10・15モード）</th><td>{html.escape(fmt_val(g.get('fuel_10_15_km_l'), ' km/L'))}</td></tr>
+                </table>
+                <h2>カラーバリエーション・装備・安全</h2>
+                <table>
+                  <tr><th>標準色（無料色）</th><td>{html.escape(extra.get('colors_standard') or '-')}</td></tr>
+                  <tr><th>オプション色（有償色）</th><td>{html.escape(extra.get('colors_option') or '-')}</td></tr>
+                  <tr><th>エアコン・クーラー</th><td>{html.escape(extra.get('air_conditioner') or '-')}</td></tr>
+                  <tr><th>スライドドア</th><td>{html.escape(extra.get('power_slide_door') or '-')}</td></tr>
+                  <tr><th>快適・外装装備</th><td>{html.escape(comfort_str)}</td></tr>
+                  <tr><th>先進安全装備（ADAS）</th><td>{html.escape(adas_str)}</td></tr>
                 </table>
                 """
                 car_ld = {
