@@ -20,9 +20,15 @@ def _create_sample_db(db_path: str) -> None:
           slug TEXT NOT NULL UNIQUE,
           name_ja TEXT NOT NULL
         );
+        CREATE TABLE models (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name_ja TEXT NOT NULL,
+          image_r2_key TEXT
+        );
         CREATE TABLE grades (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           spec_id TEXT NOT NULL UNIQUE,
+          model_id INTEGER,
           maker_slug TEXT NOT NULL,
           model_name_ja TEXT,
           model_code TEXT NOT NULL,
@@ -42,13 +48,14 @@ def _create_sample_db(db_path: str) -> None:
         """
     )
     conn.execute("INSERT INTO makers (slug, name_ja) VALUES ('toyota', 'トヨタ')")
+    conn.execute("INSERT INTO models (id, name_ja, image_r2_key) VALUES (1, 'カリーナ', 'images/models/1_abc123.webp')")
     conn.execute(
         """
         INSERT INTO grades (
-          spec_id, maker_slug, model_name_ja, model_code, grade_name, sales_start_ym,
+          spec_id, model_id, maker_slug, model_name_ja, model_code, grade_name, sales_start_ym,
           displacement_cc, fuel_type, drive_type, transmission, msrp_yen, source_url
         ) VALUES (
-          'spec_111111111111', 'toyota', 'カリーナ', 'E-AT210', '1.6 GT', '1996-08',
+          'spec_111111111111', 1, 'toyota', 'カリーナ', 'E-AT210', '1.6 GT', '1996-08',
           1587, 'ハイオク', 'FF', '5MT', 1950000,
           'https://www.carsensor.net/catalog/toyota/carina/F002/M001G006/'
         )
@@ -116,6 +123,8 @@ class TestBuildAndDeploy(unittest.TestCase):
                 grade_html = fp.read()
                 self.assertIn('"@type": "Car"', grade_html)
                 self.assertIn('property="og:title"', grade_html)
+                self.assertIn('/cardata/images/models/1_abc123.webp', grade_html)
+                self.assertIn('property="og:image" content="https://200kph.online/cardata/images/models/1_abc123.webp"', grade_html)
             self.assertTrue(os.path.isfile(os.path.join(out_dir, "assets", "table-tools.js")))
             self.assertTrue(any("カリーナ" in item["t"] for item in idx))
 

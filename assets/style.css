@@ -95,6 +95,16 @@ table.sortable thead th[data-sort]:hover {
 table.sortable tbody tr:hover {
   background: var(--card);
 }
+figure.car-photo {
+  margin: 0.75rem 0 1rem;
+}
+figure.car-photo img {
+  max-width: 100%;
+  width: 480px;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
 th, td {
   text-align: left;
   padding: 0.55rem 0.7rem;
