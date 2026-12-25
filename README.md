@@ -18,12 +18,20 @@
 # 静的サイト生成
 python3 build_site.py --db ~/.local/share/car-catalog/catalog.sqlite --out ./dist
 
-# 差分確認（dry-run）と R2 アップロード
+# 差分確認（dry-run）と R2 アップロード（要 ~/.config/rnd/r2_cardata.json）
 python3 deploy_r2.py --dist ./dist --dry-run
-python3 deploy_r2.py --dist ./dist --remote r2_cardata:cardata-public/cardata
+python3 deploy_r2.py --dist ./dist --prefix cardata
 
 # テスト
 python3 -m unittest discover -s tests -v
+```
+
+## `rnd-amd1` での定期配信（cron）
+
+正本は [cardata-deploy.cron](cardata-deploy.cron)（1日2回 04:30 / 12:30 にビルド＆ハッシュ差分アップロード）。
+
+```bash
+sudo install -m 644 -o root -g root ~/src/rapidtanu2/website-cardata/cardata-deploy.cron /etc/cron.d/cardata-deploy
 ```
 
 ## Cloudflare 側の設定メモ（R2 静的配信）

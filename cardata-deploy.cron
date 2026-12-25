@@ -1,0 +1,4 @@
+# /cardata/ 静的サイトの日次ビルド・R2 差分配信（rapidtanu2/tickets#411）
+# rnd-amd1 の /etc/cron.d/cardata-deploy の正本
+HOME=/home/ubuntu
+30 4,12 * * * ubuntu /usr/bin/python3 $HOME/src/rapidtanu2/website-cardata/build_site.py --db $HOME/.local/share/car-catalog/catalog.sqlite --out $HOME/.cache/cardata-dist >> $HOME/.cache/cardata-deploy.log 2>&1 && /usr/bin/python3 $HOME/src/rapidtanu2/website-cardata/deploy_r2.py --dist $HOME/.cache/cardata-dist --prefix cardata >> $HOME/.cache/cardata-deploy.log 2>&1
