@@ -68,6 +68,33 @@ table {
   border-collapse: collapse;
   margin: 1rem 0;
 }
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.filter-bar {
+  margin: 0.75rem 0;
+}
+.filter-bar input[type="search"] {
+  width: 100%;
+  max-width: 360px;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+table.sortable thead th[data-sort] {
+  cursor: pointer;
+  user-select: none;
+}
+table.sortable thead th[data-sort]:hover {
+  color: var(--accent);
+}
+table.sortable tbody tr:hover {
+  background: var(--card);
+}
 th, td {
   text-align: left;
   padding: 0.55rem 0.7rem;
