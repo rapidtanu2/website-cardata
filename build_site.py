@@ -98,6 +98,7 @@ def render_page(
     breadcrumbs: list[tuple[str, str | None]],
     body_html: str,
     canonical_url: str = "",
+    og_image: str = "",
     json_ld: list[dict] | None = None,
     extra_scripts: str = "",
 ) -> str:
@@ -135,6 +136,7 @@ def render_page(
 
     canonical_tag = f'\n  <link rel="canonical" href="{html.escape(canonical_url)}">' if canonical_url else ""
     og_url_tag = f'\n  <meta property="og:url" content="{html.escape(canonical_url)}">' if canonical_url else ""
+    og_img_tag = f'\n  <meta property="og:image" content="{html.escape(og_image)}">' if og_image else ""
 
     return f"""<!doctype html>
 <html lang="ja">
@@ -146,7 +148,7 @@ def render_page(
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="200kph.online / cardata">
   <meta property="og:title" content="{html.escape(title)} | 自動車スペックDB">
-  <meta property="og:description" content="{html.escape(description)}">{og_url_tag}
+  <meta property="og:description" content="{html.escape(description)}">{og_url_tag}{og_img_tag}
   <meta name="twitter:card" content="summary">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -222,17 +224,22 @@ def load_grades(db_path: str) -> tuple[list[dict], dict[str, str]]:
             pass
 
         grade_cols = {r["name"] for r in conn.execute("PRAGMA table_info(grades)")}
-        model_name_col = "model_name_ja" if "model_name_ja" in grade_cols else "NULL AS model_name_ja"
+        model_name_col = "g.model_name_ja" if "model_name_ja" in grade_cols else "NULL AS model_name_ja"
+        model_cols = {r["name"] for r in conn.execute("PRAGMA table_info(models)")}
+        has_img = "model_id" in grade_cols and "image_r2_key" in model_cols
+        img_col = "m.image_r2_key" if has_img else "NULL AS image_r2_key"
+        img_join = "LEFT JOIN models m ON m.id = g.model_id" if has_img else ""
         rows = [
             dict(r)
             for r in conn.execute(
                 f"""
-                SELECT spec_id, maker_slug, {model_name_col}, model_code, grade_name,
-                       sales_start_ym, sales_end_ym, sales_status,
-                       displacement_cc, fuel_type, drive_type, transmission,
-                       msrp_yen, wltc_km_l, jc08_km_l, source_url
-                  FROM grades
-                 ORDER BY maker_slug, model_code, sales_start_ym, grade_name
+                SELECT g.spec_id, g.maker_slug, {model_name_col}, g.model_code, g.grade_name,
+                       g.sales_start_ym, g.sales_end_ym, g.sales_status,
+                       g.displacement_cc, g.fuel_type, g.drive_type, g.transmission,
+                       g.msrp_yen, g.wltc_km_l, g.jc08_km_l, g.source_url, {img_col}
+                  FROM grades g
+                  {img_join}
+                 ORDER BY g.maker_slug, g.model_code, g.sales_start_ym, g.grade_name
                 """
             )
         ]
@@ -372,6 +379,15 @@ def build_site(
         for m_slug in models_for_maker:
             m_grades = by_maker_model[(maker, m_slug)]
             m_label = model_labels[m_slug]
+            m_img_keys = [g["image_r2_key"] for g in m_grades if g.get("image_r2_key")]
+            m_img_key = m_img_keys[0] if m_img_keys else ""
+            m_img_src = f"{base_path}/{m_img_key.lstrip('/')}" if m_img_key else ""
+            m_og_img = f"{base_url}/{m_img_key.lstrip('/')}" if m_img_key else ""
+            m_photo_html = (
+                f'<figure class="car-photo"><img src="{html.escape(m_img_src)}" alt="{html.escape(maker_label)} {html.escape(m_label)}" loading="lazy"></figure>'
+                if m_img_src
+                else ""
+            )
             sitemap_urls.append(f"/{maker}/{m_slug}/")
             search_items.append(
                 {"t": f"{maker_label} {m_label}", "s": f"{m_slug} / {len(m_grades)}グレード", "p": f"/{maker}/{m_slug}/"}
@@ -406,6 +422,7 @@ def build_site(
                 grade_body = f"""
                 <h1>{html.escape(maker_label)} {html.escape(m_label)} {html.escape(g['grade_name'])}</h1>
                 <p class="meta">spec_id: {html.escape(g['spec_id'])}</p>
+                {m_photo_html}
                 <table>
                   <tr><th>メーカー</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/">{html.escape(maker_label)}</a></td></tr>
                   <tr><th>車種</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/{html.escape(m_slug)}/">{html.escape(m_label)}</a></td></tr>
@@ -439,6 +456,8 @@ def build_site(
                     car_ld["vehicleTransmission"] = g["transmission"]
                 if g["drive_type"]:
                     car_ld["driveWheelConfiguration"] = g["drive_type"]
+                if m_og_img:
+                    car_ld["image"] = m_og_img
 
                 write_html(
                     out_dir,
@@ -455,12 +474,14 @@ def build_site(
                         ],
                         body_html=grade_body,
                         canonical_url=f"{base_url}/{maker}/{m_slug}/{g_slug}/",
+                        og_image=m_og_img,
                         json_ld=[car_ld],
                     ),
                 )
 
             model_body = f"""
             <h1>{html.escape(maker_label)} {html.escape(m_label)} グレード一覧（{len(m_grades)} 件）</h1>
+            {m_photo_html}
             <div class="filter-bar"><input id="grade-filter" type="search" placeholder="表内を絞り込み（例: 4WD / MT / 1.6）"></div>
             <div class="table-wrap"><table class="sortable">
               <thead><tr><th data-sort="str">グレード</th><th data-sort="str">型式</th><th data-sort="str">発売年月</th><th data-sort="num">排気量</th><th data-sort="str">駆動</th><th data-sort="str">ミッション</th></tr></thead>
@@ -481,6 +502,7 @@ def build_site(
                     ],
                     body_html=model_body,
                     canonical_url=f"{base_url}/{maker}/{m_slug}/",
+                    og_image=m_og_img,
                     extra_scripts=f'<script src="{html.escape(base_path)}/assets/table-tools.js" defer></script>',
                 ),
             )
