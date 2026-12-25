@@ -580,8 +580,10 @@ def build_site(
                   <tr><th>スライドドア</th><td>{html.escape(extra.get('power_slide_door') or '-')}</td></tr>
                   <tr><th>快適・外装装備</th><td>{html.escape(comfort_str)}</td></tr>
                   <tr><th>先進安全装備（ADAS）</th><td>{html.escape(adas_str)}</td></tr>
+                  <tr><th>環境対策・燃費基準</th><td>{html.escape(extra.get('env_engine') or '-')} / {html.escape(extra.get('fuel_standard') or '-')}</td></tr>
                   <tr><th>自動車アセスメント（JNCAP等）</th><td>{ncap_body}</td></tr>
                   <tr><th>km77 エルクテスト</th><td>{km77_html}</td></tr>
+                  <tr><th>掲載コメント</th><td>{html.escape(extra.get('catalog_comment') or '-')}</td></tr>
                 </table>
                 """
                 car_ld = {
