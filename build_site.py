@@ -224,7 +224,30 @@ def load_grades(db_path: str) -> tuple[list[dict], dict[str, str]]:
             pass
 
         grade_cols = {r["name"] for r in conn.execute("PRAGMA table_info(grades)")}
-        model_name_col = "g.model_name_ja" if "model_name_ja" in grade_cols else "NULL AS model_name_ja"
+        extra_cols = [
+            "model_name_ja",
+            "fuel_10_15_km_l",
+            "generation_code",
+            "engine_code",
+            "engine_type",
+            "turbo_type",
+            "max_power",
+            "max_torque",
+            "length_mm",
+            "width_mm",
+            "height_mm",
+            "wheelbase_mm",
+            "weight_kg",
+            "turning_radius_m",
+            "tire_size_front",
+            "tire_size_rear",
+            "wheel_size",
+            "fuel_tank_l",
+            "seating_capacity",
+        ]
+        extra_select = ", ".join(
+            f"g.{c}" if c in grade_cols else f"NULL AS {c}" for c in extra_cols
+        )
         model_cols = {r["name"] for r in conn.execute("PRAGMA table_info(models)")}
         has_img = "model_id" in grade_cols and "image_r2_key" in model_cols
         img_col = "m.image_r2_key" if has_img else "NULL AS image_r2_key"
@@ -233,7 +256,7 @@ def load_grades(db_path: str) -> tuple[list[dict], dict[str, str]]:
             dict(r)
             for r in conn.execute(
                 f"""
-                SELECT g.spec_id, g.maker_slug, {model_name_col}, g.model_code, g.grade_name,
+                SELECT g.spec_id, g.maker_slug, {extra_select}, g.model_code, g.grade_name,
                        g.sales_start_ym, g.sales_end_ym, g.sales_status,
                        g.displacement_cc, g.fuel_type, g.drive_type, g.transmission,
                        g.msrp_yen, g.wltc_km_l, g.jc08_km_l, g.source_url, {img_col}
@@ -298,7 +321,7 @@ def build_site(
             f"<strong>{html.escape(label)}</strong><br><span class=\"meta\">{cnt} グレード</span></a>"
         )
 
-    hot_links = "".join(
+    hot_links = " ".join(
         f'<a class="hot-tag" data-query="{html.escape(w)}" href="{html.escape(base_path)}/?q={html.escape(w)}">{html.escape(w)}</a>'
         for w in HOT_SEARCH_WORDS
     )
@@ -393,13 +416,22 @@ def build_site(
                 {"t": f"{maker_label} {m_label}", "s": f"{m_slug} / {len(m_grades)}グレード", "p": f"/{maker}/{m_slug}/"}
             )
 
-            rows_html = []
+            gen_groups: dict[str, list[dict]] = defaultdict(list)
+            gen_rows_html: dict[str, list[str]] = defaultdict(list)
             for g in m_grades:
                 g_slug = g["_grade_slug"]
                 g_url = f"{base_path}/{maker}/{m_slug}/{g_slug}/"
                 code_slug = slugify(g["model_code"], g["model_code"])
                 c_url = f"{base_path}/{maker}/code/{code_slug}/"
-                rows_html.append(
+
+                gen_code = (g.get("generation_code") or "").strip()
+                if not gen_code and g.get("source_url"):
+                    m_gen = re.search(r"/catalog/[^/]+/[^/]+/(F\d+)/", str(g["source_url"]))
+                    if m_gen:
+                        gen_code = m_gen.group(1)
+                gen_key = gen_code or "__other__"
+                gen_groups[gen_key].append(g)
+                gen_rows_html[gen_key].append(
                     f"<tr>"
                     f'<td><a href="{html.escape(g_url)}">{html.escape(g["grade_name"])}</a></td>'
                     f'<td><a href="{html.escape(c_url)}">{html.escape(g["model_code"])}</a></td>'
@@ -419,6 +451,21 @@ def build_site(
                         "p": f"/{maker}/{m_slug}/{g_slug}/",
                     }
                 )
+                l_mm, w_mm, h_mm = g.get("length_mm"), g.get("width_mm"), g.get("height_mm")
+                dim_str = (
+                    f"{l_mm:,} × {w_mm:,} × {h_mm:,} mm"
+                    if l_mm and w_mm and h_mm
+                    else "-"
+                )
+                wb_str = f"{g['wheelbase_mm']:,} mm" if g.get("wheelbase_mm") else "-"
+                wt_str = f"{g['weight_kg']:,} kg" if g.get("weight_kg") else "-"
+                tire_f = g.get("tire_size_front")
+                tire_r = g.get("tire_size_rear")
+                if tire_f and tire_r and tire_f != tire_r:
+                    tire_str = f"前: {tire_f} / 後: {tire_r}"
+                else:
+                    tire_str = tire_f or tire_r or "-"
+
                 grade_body = f"""
                 <h1>{html.escape(maker_label)} {html.escape(m_label)} {html.escape(g['grade_name'])}</h1>
                 <p class="meta">spec_id: {html.escape(g['spec_id'])}</p>
@@ -426,18 +473,33 @@ def build_site(
                 <table>
                   <tr><th>メーカー</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/">{html.escape(maker_label)}</a></td></tr>
                   <tr><th>車種</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/{html.escape(m_slug)}/">{html.escape(m_label)}</a></td></tr>
+                  <tr><th>世代</th><td>{html.escape(gen_code or '-')}</td></tr>
                   <tr><th>型式</th><td><a href="{html.escape(c_url)}">{html.escape(g['model_code'])}</a></td></tr>
                   <tr><th>グレード名</th><td>{html.escape(g['grade_name'])}</td></tr>
                   <tr><th>販売開始年月</th><td>{html.escape(g['sales_start_ym'] or '-')}</td></tr>
                   <tr><th>販売終了年月</th><td>{html.escape(g['sales_end_ym'] or '-')}</td></tr>
                   <tr><th>販売状態</th><td>{html.escape(g['sales_status'])}</td></tr>
+                  <tr><th>エンジン型式</th><td>{html.escape(fmt_val(g.get('engine_code')))}</td></tr>
+                  <tr><th>エンジン種類</th><td>{html.escape(fmt_val(g.get('engine_type')))}</td></tr>
+                  <tr><th>過給器</th><td>{html.escape(fmt_val(g.get('turbo_type')))}</td></tr>
                   <tr><th>総排気量</th><td>{html.escape(fmt_val(g['displacement_cc'], ' cc'))}</td></tr>
+                  <tr><th>最高出力</th><td>{html.escape(fmt_val(g.get('max_power')))}</td></tr>
+                  <tr><th>最大トルク</th><td>{html.escape(fmt_val(g.get('max_torque')))}</td></tr>
                   <tr><th>使用燃料</th><td>{html.escape(fmt_val(g['fuel_type']))}</td></tr>
+                  <tr><th>燃料タンク容量</th><td>{html.escape(fmt_val(g.get('fuel_tank_l'), ' L'))}</td></tr>
                   <tr><th>駆動方式</th><td>{html.escape(fmt_val(g['drive_type']))}</td></tr>
                   <tr><th>トランスミッション</th><td>{html.escape(fmt_val(g['transmission']))}</td></tr>
+                  <tr><th>全長 × 全幅 × 全高</th><td>{html.escape(dim_str)}</td></tr>
+                  <tr><th>ホイールベース</th><td>{html.escape(wb_str)}</td></tr>
+                  <tr><th>車両重量</th><td>{html.escape(wt_str)}</td></tr>
+                  <tr><th>最小回転半径</th><td>{html.escape(fmt_val(g.get('turning_radius_m'), ' m'))}</td></tr>
+                  <tr><th>タイヤサイズ</th><td>{html.escape(tire_str)}</td></tr>
+                  <tr><th>ホイールサイズ</th><td>{html.escape(fmt_val(g.get('wheel_size')))}</td></tr>
+                  <tr><th>乗車定員</th><td>{html.escape(fmt_val(g.get('seating_capacity'), ' 名'))}</td></tr>
                   <tr><th>新車価格</th><td>{html.escape(fmt_price(g['msrp_yen']))}</td></tr>
                   <tr><th>燃費（WLTC）</th><td>{html.escape(fmt_val(g['wltc_km_l'], ' km/L'))}</td></tr>
                   <tr><th>燃費（JC08）</th><td>{html.escape(fmt_val(g['jc08_km_l'], ' km/L'))}</td></tr>
+                  <tr><th>燃費（10・15モード）</th><td>{html.escape(fmt_val(g.get('fuel_10_15_km_l'), ' km/L'))}</td></tr>
                 </table>
                 """
                 car_ld = {
@@ -479,14 +541,48 @@ def build_site(
                     ),
                 )
 
+            sorted_gens = sorted(
+                gen_groups.keys(),
+                key=lambda k: (
+                    min((x["sales_start_ym"] or "9999-99") for x in gen_groups[k]),
+                    k,
+                ),
+            )
+            gen_nav_items = []
+            gen_sections = []
+            for idx, gen_key in enumerate(sorted_gens, start=1):
+                g_list = gen_groups[gen_key]
+                yms = sorted(x["sales_start_ym"] for x in g_list if x["sales_start_ym"])
+                period = f"{yms[0]} 〜 {yms[-1]}" if yms and yms[0] != yms[-1] else (yms[0] if yms else "時期不明")
+                if gen_key == "__other__":
+                    gen_label = f"その他 ({period})" if len(sorted_gens) > 1 else f"全グレード ({period})"
+                    sec_id = "gen-other"
+                else:
+                    gen_label = f"第{idx}世代 ({gen_key} / {period})"
+                    sec_id = f"gen-{slugify(gen_key, gen_key)}"
+                gen_nav_items.append(
+                    f'<a class="hot-tag" href="#{html.escape(sec_id)}">{html.escape(gen_label)}（{len(g_list)}件）</a>'
+                )
+                gen_sections.append(
+                    f'<section class="generation-group" id="{html.escape(sec_id)}">'
+                    f"<h2>{html.escape(gen_label)} — {len(g_list)} 件</h2>"
+                    f'<div class="table-wrap"><table class="sortable">'
+                    f'<thead><tr><th data-sort="str">グレード</th><th data-sort="str">型式</th><th data-sort="str">発売年月</th><th data-sort="num">排気量</th><th data-sort="str">駆動</th><th data-sort="str">ミッション</th></tr></thead>'
+                    f"<tbody>{''.join(gen_rows_html[gen_key])}</tbody>"
+                    f"</table></div></section>"
+                )
+
+            gen_nav_html = (
+                f'<nav class="gen-nav" aria-label="世代別ジャンプ">{" ".join(gen_nav_items)}</nav>'
+                if len(sorted_gens) > 1
+                else ""
+            )
             model_body = f"""
             <h1>{html.escape(maker_label)} {html.escape(m_label)} グレード一覧（{len(m_grades)} 件）</h1>
             {m_photo_html}
+            {gen_nav_html}
             <div class="filter-bar"><input id="grade-filter" type="search" placeholder="表内を絞り込み（例: 4WD / MT / 1.6）"></div>
-            <div class="table-wrap"><table class="sortable">
-              <thead><tr><th data-sort="str">グレード</th><th data-sort="str">型式</th><th data-sort="str">発売年月</th><th data-sort="num">排気量</th><th data-sort="str">駆動</th><th data-sort="str">ミッション</th></tr></thead>
-              <tbody>{''.join(rows_html)}</tbody>
-            </table></div>
+            {''.join(gen_sections)}
             """
             write_html(
                 out_dir,
