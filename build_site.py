@@ -116,6 +116,8 @@ def render_page(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{html.escape(title)} | 自動車スペックDB</title>
   <meta name="description" content="{html.escape(description)}">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="{html.escape(base_path)}/assets/style.css">
 </head>
 <body>
