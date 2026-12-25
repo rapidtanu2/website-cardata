@@ -138,6 +138,20 @@ th { color: var(--muted); font-weight: 600; width: 32%; }
   padding-left: 0.6rem;
   margin-bottom: 0.5rem;
 }
+.spec-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0 1rem;
+}
+.spec-tag {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.82rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+}
 .hot-tag:hover {
   border-color: var(--accent);
   text-decoration: none;

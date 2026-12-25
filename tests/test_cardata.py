@@ -156,7 +156,7 @@ class TestBuildAndDeploy(unittest.TestCase):
                   max_power TEXT, max_torque TEXT, length_mm INTEGER, width_mm INTEGER, height_mm INTEGER,
                   wheelbase_mm INTEGER, weight_kg INTEGER, turning_radius_m REAL,
                   tire_size_front TEXT, tire_size_rear TEXT, wheel_size TEXT,
-                  fuel_tank_l INTEGER, seating_capacity INTEGER, source_url TEXT
+                  fuel_tank_l INTEGER, seating_capacity INTEGER, extra_specs_json TEXT, source_url TEXT
                 );
                 INSERT INTO makers (slug, name_ja) VALUES ('toyota', 'トヨタ');
                 INSERT INTO models (id, name_ja) VALUES (1, 'アリオン');
@@ -164,15 +164,16 @@ class TestBuildAndDeploy(unittest.TestCase):
                   spec_id, model_id, maker_slug, model_name_ja, model_code, grade_name, sales_start_ym,
                   generation_code, engine_code, turbo_type, max_power, max_torque,
                   length_mm, width_mm, height_mm, wheelbase_mm, weight_kg,
-                  tire_size_front, wheel_size, source_url
+                  tire_size_front, wheel_size, extra_specs_json, source_url
                 ) VALUES
                   ('spec_gen1', 1, 'toyota', 'アリオン', 'CBA-NZT240', '1.5 A15', '2001-12',
                    'F001', '1NZ-FE', 'なし', '109ps', '141（14.4）/4200',
                    4550, 1700, 1470, 2700, 1140, '185/70R14', '14インチ',
+                   '{"suspension_front":"ストラット式","suspension_rear":"トーションビーム式","steering_position":"右","power_weight_ratio":10.46,"torque_weight_ratio":79.17,"km77_elk_kmh":75,"km77_url":"https://www.km77.com/test","ncap_stars":5,"ncap_score":"95/100","ncap_url":"https://www.nasva.go.jp/mamoru/","colors_standard":"シルバーメタリック","colors_option":"パールマイカ","feature_tags":["直列","4気筒","DOHC"]}',
                    'https://www.carsensor.net/catalog/toyota/allion/F001/M001G019/'),
                   ('spec_gen2', 1, 'toyota', 'アリオン', 'DBA-NZT260', 'A15', '2007-06',
                    'F002', '1NZ-FE', 'なし', '110ps', '140（14.3）/4400',
-                   4565, 1695, 1475, 2700, 1180, '185/65R15', '15インチ',
+                   4565, 1695, 1475, 2700, 1180, '185/65R15', '15インチ', NULL,
                    'https://www.carsensor.net/catalog/toyota/allion/F002/M001G001/');
                 """
             )
@@ -188,7 +189,7 @@ class TestBuildAndDeploy(unittest.TestCase):
 
             with open(os.path.join(out_dir, "toyota", "allion", "spec_gen1", "index.html"), encoding="utf-8") as fp:
                 spec_html = fp.read()
-            for expected in ("1NZ-FE", "109ps", "4,550 × 1,700 × 1,470 mm", "2,700 mm", "1,140 kg", "185/70R14", "14インチ"):
+            for expected in ("1NZ-FE", "109ps", "4,550 × 1,700 × 1,470 mm", "2,700 mm", "1,140 kg", "185/70R14", "14インチ", "ストラット式", "シルバーメタリック", "パールマイカ", "spec-tag", "10.46 kg/ps", "79.17 kg/kg・m", "ハンドル位置: 右", "75 km/h", "★★★★★ (5)"):
                 self.assertIn(expected, spec_html)
 
     def test_deploy_r2_hash_diff_and_max_files(self):
