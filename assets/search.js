@@ -7,6 +7,13 @@
   let indexData = null;
   let loading = false;
 
+  function normalize(str) {
+    return (str || "")
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+  }
+
   async function ensureIndex() {
     if (indexData) return indexData;
     if (loading) return null;
@@ -57,8 +64,8 @@
     out.appendChild(ul);
   }
 
-  input.addEventListener("input", async () => {
-    const raw = input.value.trim().toLowerCase();
+  async function runSearch(rawQuery) {
+    const raw = normalize(rawQuery).trim();
     if (!raw) {
       out.textContent = "";
       return;
@@ -67,9 +74,35 @@
     if (!data) return;
     const terms = raw.split(/\s+/).filter(Boolean);
     const hits = data.filter((item) => {
-      const hay = `${item.t} ${item.s || ""}`.toLowerCase();
-      return terms.every((term) => hay.includes(term));
+      const hay = normalize(`${item.t} ${item.s || ""}`);
+      const hayCompact = hay.replace(/-/g, "");
+      return terms.every((term) => {
+        const compact = term.replace(/-/g, "");
+        return hay.includes(term) || (compact && hayCompact.includes(compact));
+      });
     });
     render(hits, raw);
+  }
+
+  input.addEventListener("input", () => {
+    runSearch(input.value);
   });
+
+  document.querySelectorAll(".hot-tag[data-query]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      const q = el.dataset.query || "";
+      input.value = q;
+      const url = new URL(window.location.href);
+      url.searchParams.set("q", q);
+      window.history.replaceState(null, "", url.toString());
+      runSearch(q);
+    });
+  });
+
+  const initialQ = new URLSearchParams(window.location.search).get("q");
+  if (initialQ) {
+    input.value = initialQ;
+    runSearch(initialQ);
+  }
 })();

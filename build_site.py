@@ -18,6 +18,7 @@ from collections import defaultdict
 SOURCE_URL_MODEL_RE = re.compile(r"/catalog/[a-z0-9_-]+/([a-z0-9_-]+)/")
 SAFE_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
 SITEMAP_CHUNK_SIZE = 45000
+HOT_SEARCH_WORDS = ("AE86", "RPS13", "PP1", "EG6", "JZA80", "AT210", "FD3S", "BNR32", "S15", "DC2")
 
 
 def slugify(text: str, fallback: str = "item") -> str:
@@ -215,11 +216,16 @@ def build_site(
             f"<strong>{html.escape(label)}</strong><br><span class=\"meta\">{cnt} グレード</span></a>"
         )
 
+    hot_links = "".join(
+        f'<a class="hot-tag" data-query="{html.escape(w)}" href="{html.escape(base_path)}/?q={html.escape(w)}">{html.escape(w)}</a>'
+        for w in HOT_SEARCH_WORDS
+    )
     top_body = f"""
     <h1>自動車スペックデータベース</h1>
     <section class="search-box">
       <label for="cardata-search"><strong>フリーワード検索</strong>（メーカー・車種・型式・グレード）</label>
       <input id="cardata-search" type="search" data-base="{html.escape(base_path)}" placeholder="例: toyota / E-AT210 / 1.6 GT / カリーナ">
+      <div class="hot-tags"><span class="meta">HOT検索:</span> {hot_links}</div>
       <div id="search-results"></div>
     </section>
     <h2>メーカー一覧（{len(by_maker)} メーカー / {len(grades)} グレード）</h2>

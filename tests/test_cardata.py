@@ -97,6 +97,12 @@ class TestBuildAndDeploy(unittest.TestCase):
                 idx = json.load(fp)
             self.assertTrue(any("E-AT210" in item["t"] or "E-AT210" in item["s"] for item in idx))
 
+            # トップページに HOT 検索ワードリンクが含まれること
+            with open(os.path.join(out_dir, "index.html"), encoding="utf-8") as fp:
+                top_html = fp.read()
+            for hot in ("AE86", "RPS13", "PP1", "EG6", "JZA80"):
+                self.assertIn(f"?q={hot}", top_html)
+
             # サイトマップ XML が妥当であること
             tree = ET.parse(os.path.join(out_dir, "sitemap-1.xml"))
             locs = [el.text for el in tree.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]

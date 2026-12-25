@@ -75,5 +75,24 @@ th, td {
 }
 th { color: var(--muted); font-weight: 600; width: 32%; }
 .meta { color: var(--muted); font-size: 0.9rem; }
+.hot-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+}
+.hot-tag {
+  display: inline-block;
+  padding: 0.15rem 0.6rem;
+  font-size: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+}
+.hot-tag:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+}
 #search-results { margin-top: 0.75rem; }
 #search-results ul { padding-left: 1.2rem; margin: 0.5rem 0; }
