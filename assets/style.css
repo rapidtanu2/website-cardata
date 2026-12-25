@@ -112,20 +112,31 @@ th, td {
 }
 th { color: var(--muted); font-weight: 600; width: 32%; }
 .meta { color: var(--muted); font-size: 0.9rem; }
-.hot-tags {
+.hot-tags,
+.gen-nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.5rem;
   margin-top: 0.65rem;
 }
 .hot-tag {
   display: inline-block;
-  padding: 0.15rem 0.6rem;
+  padding: 0.25rem 0.7rem;
   font-size: 0.85rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);
+  white-space: nowrap;
+}
+.generation-group {
+  margin-top: 1.5rem;
+}
+.generation-group h2 {
+  font-size: 1.15rem;
+  border-left: 4px solid var(--accent);
+  padding-left: 0.6rem;
+  margin-bottom: 0.5rem;
 }
 .hot-tag:hover {
   border-color: var(--accent);

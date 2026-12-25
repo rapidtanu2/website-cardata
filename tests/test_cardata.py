@@ -134,6 +134,63 @@ class TestBuildAndDeploy(unittest.TestCase):
             self.assertEqual(len(locs), 7)
             self.assertIn("https://200kph.online/cardata/toyota/carina/spec_111111111111/", locs)
 
+            # HOT検索タグがスペース区切りになっていること
+            self.assertIn('</a> <a class="hot-tag"', top_html)
+
+    def test_generations_and_extended_specs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "catalog.sqlite")
+            out_dir = os.path.join(tmpdir, "dist")
+            conn = sqlite3.connect(db_path)
+            conn.executescript(
+                """
+                CREATE TABLE makers (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name_ja TEXT);
+                CREATE TABLE models (id INTEGER PRIMARY KEY, name_ja TEXT, image_r2_key TEXT);
+                CREATE TABLE grades (
+                  id INTEGER PRIMARY KEY, spec_id TEXT UNIQUE, model_id INTEGER,
+                  maker_slug TEXT, model_name_ja TEXT, model_code TEXT, grade_name TEXT,
+                  sales_start_ym TEXT DEFAULT '', sales_end_ym TEXT, sales_status TEXT DEFAULT 'unknown',
+                  displacement_cc INTEGER, fuel_type TEXT, drive_type TEXT, transmission TEXT,
+                  msrp_yen INTEGER, wltc_km_l REAL, jc08_km_l REAL, fuel_10_15_km_l REAL,
+                  generation_code TEXT, engine_code TEXT, engine_type TEXT, turbo_type TEXT,
+                  max_power TEXT, max_torque TEXT, length_mm INTEGER, width_mm INTEGER, height_mm INTEGER,
+                  wheelbase_mm INTEGER, weight_kg INTEGER, turning_radius_m REAL,
+                  tire_size_front TEXT, tire_size_rear TEXT, wheel_size TEXT,
+                  fuel_tank_l INTEGER, seating_capacity INTEGER, source_url TEXT
+                );
+                INSERT INTO makers (slug, name_ja) VALUES ('toyota', 'トヨタ');
+                INSERT INTO models (id, name_ja) VALUES (1, 'アリオン');
+                INSERT INTO grades (
+                  spec_id, model_id, maker_slug, model_name_ja, model_code, grade_name, sales_start_ym,
+                  generation_code, engine_code, turbo_type, max_power, max_torque,
+                  length_mm, width_mm, height_mm, wheelbase_mm, weight_kg,
+                  tire_size_front, wheel_size, source_url
+                ) VALUES
+                  ('spec_gen1', 1, 'toyota', 'アリオン', 'CBA-NZT240', '1.5 A15', '2001-12',
+                   'F001', '1NZ-FE', 'なし', '109ps', '141（14.4）/4200',
+                   4550, 1700, 1470, 2700, 1140, '185/70R14', '14インチ',
+                   'https://www.carsensor.net/catalog/toyota/allion/F001/M001G019/'),
+                  ('spec_gen2', 1, 'toyota', 'アリオン', 'DBA-NZT260', 'A15', '2007-06',
+                   'F002', '1NZ-FE', 'なし', '110ps', '140（14.3）/4400',
+                   4565, 1695, 1475, 2700, 1180, '185/65R15', '15インチ',
+                   'https://www.carsensor.net/catalog/toyota/allion/F002/M001G001/');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            build_site.build_site(db_path=db_path, out_dir=out_dir)
+            with open(os.path.join(out_dir, "toyota", "allion", "index.html"), encoding="utf-8") as fp:
+                model_html = fp.read()
+            self.assertIn("第1世代 (F001", model_html)
+            self.assertIn("第2世代 (F002", model_html)
+            self.assertIn('class="gen-nav"', model_html)
+
+            with open(os.path.join(out_dir, "toyota", "allion", "spec_gen1", "index.html"), encoding="utf-8") as fp:
+                spec_html = fp.read()
+            for expected in ("1NZ-FE", "109ps", "4,550 × 1,700 × 1,470 mm", "2,700 mm", "1,140 kg", "185/70R14", "14インチ"):
+                self.assertIn(expected, spec_html)
+
     def test_deploy_r2_hash_diff_and_max_files(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = os.path.join(tmpdir, "catalog.sqlite")
