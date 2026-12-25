@@ -24,6 +24,7 @@ def _create_sample_db(db_path: str) -> None:
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           spec_id TEXT NOT NULL UNIQUE,
           maker_slug TEXT NOT NULL,
+          model_name_ja TEXT,
           model_code TEXT NOT NULL,
           grade_name TEXT NOT NULL,
           sales_start_ym TEXT NOT NULL DEFAULT '',
@@ -44,10 +45,10 @@ def _create_sample_db(db_path: str) -> None:
     conn.execute(
         """
         INSERT INTO grades (
-          spec_id, maker_slug, model_code, grade_name, sales_start_ym,
+          spec_id, maker_slug, model_name_ja, model_code, grade_name, sales_start_ym,
           displacement_cc, fuel_type, drive_type, transmission, msrp_yen, source_url
         ) VALUES (
-          'spec_111111111111', 'toyota', 'E-AT210', '1.6 GT', '1996-08',
+          'spec_111111111111', 'toyota', 'カリーナ', 'E-AT210', '1.6 GT', '1996-08',
           1587, 'ハイオク', 'FF', '5MT', 1950000,
           'https://www.carsensor.net/catalog/toyota/carina/F002/M001G006/'
         )
@@ -56,10 +57,10 @@ def _create_sample_db(db_path: str) -> None:
     conn.execute(
         """
         INSERT INTO grades (
-          spec_id, maker_slug, model_code, grade_name, sales_start_ym,
+          spec_id, maker_slug, model_name_ja, model_code, grade_name, sales_start_ym,
           displacement_cc, fuel_type, drive_type, transmission, msrp_yen, source_url
         ) VALUES (
-          'spec_222222222222', 'toyota', 'GF-AT210', '1.6 GT', '1998-08',
+          'spec_222222222222', 'toyota', 'カリーナ', 'GF-AT210', '1.6 GT', '1998-08',
           1587, 'ハイオク', 'FF', '6MT', 2050000,
           'https://www.carsensor.net/catalog/toyota/carina/F002/M002G006/'
         )
@@ -102,6 +103,11 @@ class TestBuildAndDeploy(unittest.TestCase):
                 top_html = fp.read()
             for hot in ("AE86", "RPS13", "PP1", "EG6", "JZA80"):
                 self.assertIn(f"?q={hot}", top_html)
+
+            # 日本語車種名が表示されること
+            with open(os.path.join(out_dir, "toyota", "carina", "index.html"), encoding="utf-8") as fp:
+                self.assertIn("トヨタ カリーナ", fp.read())
+            self.assertTrue(any("カリーナ" in item["t"] for item in idx))
 
             # サイトマップ XML が妥当であること
             tree = ET.parse(os.path.join(out_dir, "sitemap-1.xml"))
@@ -149,6 +155,16 @@ class TestBuildAndDeploy(unittest.TestCase):
             )
             self.assertEqual(r3["uploaded"], 0)
             self.assertEqual(r3["pending_diff"], 0)
+
+    def test_deploy_lock_prevents_concurrent_run(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_db = os.path.join(tmpdir, "state.sqlite")
+            fp = deploy_r2._acquire_lock(state_db)
+            try:
+                with self.assertRaises(RuntimeError):
+                    deploy_r2._acquire_lock(state_db)
+            finally:
+                fp.close()
 
 
 if __name__ == "__main__":

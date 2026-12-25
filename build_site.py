@@ -19,6 +19,43 @@ SOURCE_URL_MODEL_RE = re.compile(r"/catalog/[a-z0-9_-]+/([a-z0-9_-]+)/")
 SAFE_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
 SITEMAP_CHUNK_SIZE = 45000
 HOT_SEARCH_WORDS = ("AE86", "RPS13", "PP1", "EG6", "JZA80", "AT210", "FD3S", "BNR32", "S15", "DC2")
+MAKER_NAMES_JA = {
+    "toyota": "トヨタ",
+    "lexus": "レクサス",
+    "nissan": "日産",
+    "honda": "ホンダ",
+    "mazda": "マツダ",
+    "subaru": "スバル",
+    "suzuki": "スズキ",
+    "daihatsu": "ダイハツ",
+    "mitsubishi": "三菱",
+    "isuzu": "いすゞ",
+    "mitsuoka": "光岡",
+    "mercedes-benz": "メルセデス・ベンツ",
+    "mercedes-amg": "メルセデスAMG",
+    "bmw": "BMW",
+    "audi": "アウディ",
+    "volkswagen": "フォルクスワーゲン",
+    "porsche": "ポルシェ",
+    "volvo": "ボルボ",
+    "mini": "MINI",
+    "peugeot": "プジョー",
+    "citroen": "シトロエン",
+    "ds": "DS",
+    "renault": "ルノー",
+    "fiat": "フィアット",
+    "abarth": "アバルト",
+    "alfa-romeo": "アルファロメオ",
+    "ferrari": "フェラーリ",
+    "lamborghini": "ランボルギーニ",
+    "land-rover": "ランドローバー",
+    "jaguar": "ジャガー",
+    "jeep": "ジープ",
+    "chevrolet": "シボレー",
+    "ford": "フォード",
+    "tesla": "テスラ",
+    "byd": "BYD",
+}
 
 
 def slugify(text: str, fallback: str = "item") -> str:
@@ -142,18 +179,21 @@ def load_grades(db_path: str) -> tuple[list[dict], dict[str, str]]:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
-        maker_names: dict[str, str] = {}
+        maker_names: dict[str, str] = dict(MAKER_NAMES_JA)
         try:
             for r in conn.execute("SELECT slug, name_ja FROM makers"):
-                maker_names[str(r["slug"])] = str(r["name_ja"])
+                if r["name_ja"]:
+                    maker_names[str(r["slug"])] = str(r["name_ja"])
         except sqlite3.OperationalError:
             pass
 
+        grade_cols = {r["name"] for r in conn.execute("PRAGMA table_info(grades)")}
+        model_name_col = "model_name_ja" if "model_name_ja" in grade_cols else "NULL AS model_name_ja"
         rows = [
             dict(r)
             for r in conn.execute(
-                """
-                SELECT spec_id, maker_slug, model_code, grade_name,
+                f"""
+                SELECT spec_id, maker_slug, {model_name_col}, model_code, grade_name,
                        sales_start_ym, sales_end_ym, sales_status,
                        displacement_cc, fuel_type, drive_type, transmission,
                        msrp_yen, wltc_km_l, jc08_km_l, source_url
@@ -256,9 +296,14 @@ def build_site(
             {code for (mk, code) in by_maker_code if mk == maker}
         )
 
+        model_labels: dict[str, str] = {}
+        for ms in models_for_maker:
+            names = [g["model_name_ja"] for g in by_maker_model[(maker, ms)] if g.get("model_name_ja")]
+            model_labels[ms] = names[0] if names else ms
+
         model_links = [
             f'<a class="card" href="{html.escape(base_path)}/{html.escape(maker)}/{html.escape(ms)}/">'
-            f"<strong>{html.escape(ms)}</strong><br><span class=\"meta\">{len(by_maker_model[(maker, ms)])} グレード</span></a>"
+            f"<strong>{html.escape(model_labels[ms])}</strong><br><span class=\"meta\">{len(by_maker_model[(maker, ms)])} グレード</span></a>"
             for ms in models_for_maker
         ]
         code_links = [
@@ -289,9 +334,10 @@ def build_site(
         # 3A. 車種ページ + 4A. グレード個別ページ
         for m_slug in models_for_maker:
             m_grades = by_maker_model[(maker, m_slug)]
+            m_label = model_labels[m_slug]
             sitemap_urls.append(f"/{maker}/{m_slug}/")
             search_items.append(
-                {"t": f"{maker_label} {m_slug}", "s": f"{len(m_grades)}グレード", "p": f"/{maker}/{m_slug}/"}
+                {"t": f"{maker_label} {m_label}", "s": f"{m_slug} / {len(m_grades)}グレード", "p": f"/{maker}/{m_slug}/"}
             )
 
             rows_html = []
@@ -315,17 +361,17 @@ def build_site(
                 sitemap_urls.append(f"/{maker}/{m_slug}/{g_slug}/")
                 search_items.append(
                     {
-                        "t": f"{maker_label} {m_slug} {g['grade_name']}",
+                        "t": f"{maker_label} {m_label} {g['grade_name']}",
                         "s": f"{g['model_code']} / {g['sales_start_ym'] or '-'}",
                         "p": f"/{maker}/{m_slug}/{g_slug}/",
                     }
                 )
                 grade_body = f"""
-                <h1>{html.escape(maker_label)} {html.escape(m_slug)} {html.escape(g['grade_name'])}</h1>
+                <h1>{html.escape(maker_label)} {html.escape(m_label)} {html.escape(g['grade_name'])}</h1>
                 <p class="meta">spec_id: {html.escape(g['spec_id'])}</p>
                 <table>
                   <tr><th>メーカー</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/">{html.escape(maker_label)}</a></td></tr>
-                  <tr><th>車種</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/{html.escape(m_slug)}/">{html.escape(m_slug)}</a></td></tr>
+                  <tr><th>車種</th><td><a href="{html.escape(base_path)}/{html.escape(maker)}/{html.escape(m_slug)}/">{html.escape(m_label)}</a></td></tr>
                   <tr><th>型式</th><td><a href="{html.escape(c_url)}">{html.escape(g['model_code'])}</a></td></tr>
                   <tr><th>グレード名</th><td>{html.escape(g['grade_name'])}</td></tr>
                   <tr><th>販売開始年月</th><td>{html.escape(g['sales_start_ym'] or '-')}</td></tr>
@@ -344,13 +390,13 @@ def build_site(
                     out_dir,
                     f"{maker}/{m_slug}/{g_slug}/index.html",
                     render_page(
-                        title=f"{maker_label} {m_slug} {g['grade_name']} ({g['model_code']})",
-                        description=f"{maker_label} {m_slug} {g['grade_name']}（型式 {g['model_code']}）のスペック諸元",
+                        title=f"{maker_label} {m_label} {g['grade_name']} ({g['model_code']})",
+                        description=f"{maker_label} {m_label} {g['grade_name']}（型式 {g['model_code']}）のスペック諸元",
                         base_path=base_path,
                         breadcrumbs=[
                             ("トップ", f"{base_path}/"),
                             (maker_label, f"{base_path}/{maker}/"),
-                            (m_slug, f"{base_path}/{maker}/{m_slug}/"),
+                            (m_label, f"{base_path}/{maker}/{m_slug}/"),
                             (g["grade_name"], None),
                         ],
                         body_html=grade_body,
@@ -358,7 +404,7 @@ def build_site(
                 )
 
             model_body = f"""
-            <h1>{html.escape(maker_label)} {html.escape(m_slug)} グレード一覧（{len(m_grades)} 件）</h1>
+            <h1>{html.escape(maker_label)} {html.escape(m_label)} グレード一覧（{len(m_grades)} 件）</h1>
             <table>
               <tr><th>グレード</th><th>型式</th><th>発売年月</th><th>排気量</th><th>駆動</th><th>ミッション</th></tr>
               {''.join(rows_html)}
@@ -368,13 +414,13 @@ def build_site(
                 out_dir,
                 f"{maker}/{m_slug}/index.html",
                 render_page(
-                    title=f"{maker_label} {m_slug} グレード一覧",
-                    description=f"{maker_label} {m_slug} の全グレード・型式一覧",
+                    title=f"{maker_label} {m_label} グレード一覧",
+                    description=f"{maker_label} {m_label} の全グレード・型式一覧",
                     base_path=base_path,
                     breadcrumbs=[
                         ("トップ", f"{base_path}/"),
                         (maker_label, f"{base_path}/{maker}/"),
-                        (m_slug, None),
+                        (m_label, None),
                     ],
                     body_html=model_body,
                 ),
@@ -392,10 +438,11 @@ def build_site(
             c_rows = []
             for g in c_grades:
                 g_url = f"{base_path}/{maker}/{g['_model_slug']}/{g['_grade_slug']}/"
+                m_lbl = model_labels.get(g["_model_slug"], g["_model_slug"])
                 c_rows.append(
                     f"<tr>"
                     f'<td><a href="{html.escape(g_url)}">{html.escape(g["grade_name"])}</a></td>'
-                    f"<td>{html.escape(g['_model_slug'])}</td>"
+                    f"<td>{html.escape(m_lbl)}</td>"
                     f"<td>{html.escape(g['sales_start_ym'] or '-')}</td>"
                     f"<td>{html.escape(fmt_val(g['displacement_cc'], 'cc'))}</td>"
                     f"<td>{html.escape(fmt_val(g['drive_type']))}</td>"
