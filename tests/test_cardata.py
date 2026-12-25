@@ -166,6 +166,37 @@ class TestBuildAndDeploy(unittest.TestCase):
             finally:
                 fp.close()
 
+    def test_deploy_commits_partial_progress_on_error(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "catalog.sqlite")
+            out_dir = os.path.join(tmpdir, "dist")
+            state_db = os.path.join(tmpdir, "state.sqlite")
+            _create_sample_db(db_path)
+            build_site.build_site(db_path=db_path, out_dir=out_dir)
+
+            calls = 0
+
+            def failing_uploader(abs_path, key):
+                nonlocal calls
+                calls += 1
+                if calls >= 3:
+                    raise RuntimeError("simulated 429")
+
+            with self.assertRaises(RuntimeError):
+                deploy_r2.deploy(
+                    dist_dir=out_dir,
+                    state_db=state_db,
+                    workers=1,
+                    uploader=failing_uploader,
+                )
+
+            conn = deploy_r2.open_state_db(state_db)
+            try:
+                cnt = conn.execute("SELECT COUNT(*) FROM uploaded_files").fetchone()[0]
+                self.assertEqual(cnt, 2)
+            finally:
+                conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

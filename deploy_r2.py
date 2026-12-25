@@ -15,6 +15,7 @@ import mimetypes
 import os
 import sqlite3
 import threading
+import time
 import urllib.parse
 
 JST = dt.timezone(dt.timedelta(hours=9))
@@ -156,12 +157,18 @@ class R2RestUploader:
             "Content-Type": guess_content_type(abs_path),
             "Content-Length": str(len(data)),
         }
-        for attempt in range(3):
+        for attempt in range(5):
             try:
                 conn = self._get_conn()
                 conn.request("PUT", api_path, body=data, headers=headers)
                 resp = conn.getresponse()
                 body = resp.read()
+                if resp.status == 429 or resp.status >= 500:
+                    if attempt < 4:
+                        retry_after = resp.getheader("Retry-After")
+                        wait_sec = float(retry_after) if retry_after and retry_after.isdigit() else float(2 ** (attempt + 1))
+                        time.sleep(min(wait_sec, 60.0))
+                        continue
                 if resp.status >= 400:
                     raise RuntimeError(
                         f"R2 PUT failed ({resp.status}) {object_key}: {body.decode('utf-8', 'replace')[:200]}"
@@ -169,8 +176,9 @@ class R2RestUploader:
                 return
             except (http.client.HTTPException, OSError):
                 self._reset_conn()
-                if attempt == 2:
+                if attempt == 4:
                     raise
+                time.sleep(float(2 ** (attempt + 1)))
 
 
 def load_r2_config(config_path: str = DEFAULT_CONFIG_PATH) -> dict:
@@ -184,7 +192,7 @@ def deploy(
     state_db: str = DEFAULT_STATE_DB,
     object_prefix: str = "cardata",
     max_files: int = 0,
-    workers: int = 8,
+    workers: int = 3,
     dry_run: bool = False,
     uploader=None,
     config_path: str = DEFAULT_CONFIG_PATH,
@@ -217,22 +225,24 @@ def deploy(
 
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
                 futures = [pool.submit(_upload_one, item) for item in target]
-                for fut in as_completed(futures):
-                    rel_path, digest = fut.result()
-                    conn.execute(
-                        """
-                        INSERT INTO uploaded_files (rel_path, sha256, uploaded_at)
-                        VALUES (?, ?, ?)
-                        ON CONFLICT (rel_path) DO UPDATE SET
-                          sha256 = excluded.sha256,
-                          uploaded_at = excluded.uploaded_at
-                        """,
-                        (rel_path, digest, now_iso()),
-                    )
-                    uploaded += 1
-                    if uploaded % 100 == 0:
-                        conn.commit()
-            conn.commit()
+                try:
+                    for fut in as_completed(futures):
+                        rel_path, digest = fut.result()
+                        conn.execute(
+                            """
+                            INSERT INTO uploaded_files (rel_path, sha256, uploaded_at)
+                            VALUES (?, ?, ?)
+                            ON CONFLICT (rel_path) DO UPDATE SET
+                              sha256 = excluded.sha256,
+                              uploaded_at = excluded.uploaded_at
+                            """,
+                            (rel_path, digest, now_iso()),
+                        )
+                        uploaded += 1
+                        if uploaded % 100 == 0:
+                            conn.commit()
+                finally:
+                    conn.commit()
 
         return {
             "pending_diff": len(to_upload),
@@ -255,7 +265,7 @@ def main() -> int:
     parser.add_argument("--prefix", default="cardata", help="R2 バケット内の出力プレフィックス")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="R2 API 設定 JSON パス")
     parser.add_argument("--max-files", type=int, default=0, help="1回のアップロード上限ファイル数（0=無制限）")
-    parser.add_argument("--workers", type=int, default=8, help="並列アップロード数（既定: 8）")
+    parser.add_argument("--workers", type=int, default=3, help="並列アップロード数（既定: 3）")
     parser.add_argument("--dry-run", action="store_true", help="アップロードせず差分件数のみ表示")
     args = parser.parse_args()
 
