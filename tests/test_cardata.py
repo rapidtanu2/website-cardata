@@ -95,6 +95,9 @@ class TestBuildAndDeploy(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(out_dir, "index.html")))
             self.assertTrue(os.path.isfile(os.path.join(out_dir, "toyota", "index.html")))
             self.assertTrue(os.path.isfile(os.path.join(out_dir, "toyota", "carina", "index.html")))
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, "toyota", "carina", "1-6-gt-e-at210", "index.html")))
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, "toyota", "carina", "1-6-gt-gf-at210", "index.html")))
+            # 旧 spec_id URL 互換リダイレクトも存在すること
             self.assertTrue(os.path.isfile(os.path.join(out_dir, "toyota", "carina", "spec_111111111111", "index.html")))
             self.assertTrue(os.path.isfile(os.path.join(out_dir, "toyota", "carina", "spec_222222222222", "index.html")))
             self.assertTrue(os.path.isfile(os.path.join(out_dir, "toyota", "code", "e-at210", "index.html")))
@@ -119,12 +122,14 @@ class TestBuildAndDeploy(unittest.TestCase):
                 self.assertIn('rel="canonical" href="https://200kph.online/cardata/toyota/carina/"', model_html)
                 self.assertIn('"@type": "BreadcrumbList"', model_html)
 
-            with open(os.path.join(out_dir, "toyota", "carina", "spec_111111111111", "index.html"), encoding="utf-8") as fp:
+            with open(os.path.join(out_dir, "toyota", "carina", "1-6-gt-e-at210", "index.html"), encoding="utf-8") as fp:
                 grade_html = fp.read()
                 self.assertIn('"@type": "Car"', grade_html)
                 self.assertIn('property="og:title"', grade_html)
                 self.assertIn('/cardata/images/models/1_abc123.webp', grade_html)
                 self.assertIn('property="og:image" content="https://200kph.online/cardata/images/models/1_abc123.webp"', grade_html)
+            with open(os.path.join(out_dir, "toyota", "carina", "spec_111111111111", "index.html"), encoding="utf-8") as fp:
+                self.assertIn("../1-6-gt-e-at210/", fp.read())
             self.assertTrue(os.path.isfile(os.path.join(out_dir, "assets", "table-tools.js")))
             self.assertTrue(any("カリーナ" in item["t"] for item in idx))
 
@@ -132,7 +137,7 @@ class TestBuildAndDeploy(unittest.TestCase):
             tree = ET.parse(os.path.join(out_dir, "sitemap-1.xml"))
             locs = [el.text for el in tree.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
             self.assertEqual(len(locs), 7)
-            self.assertIn("https://200kph.online/cardata/toyota/carina/spec_111111111111/", locs)
+            self.assertIn("https://200kph.online/cardata/toyota/carina/1-6-gt-e-at210/", locs)
 
             # HOT検索タグがスペース区切りになっていること
             self.assertIn('</a> <a class="hot-tag"', top_html)
@@ -187,7 +192,7 @@ class TestBuildAndDeploy(unittest.TestCase):
             self.assertIn("第2世代 (F002", model_html)
             self.assertIn('class="gen-nav"', model_html)
 
-            with open(os.path.join(out_dir, "toyota", "allion", "spec_gen1", "index.html"), encoding="utf-8") as fp:
+            with open(os.path.join(out_dir, "toyota", "allion", "1-5-a15-cba-nzt240", "index.html"), encoding="utf-8") as fp:
                 spec_html = fp.read()
             for expected in ("1NZ-FE", "109ps", "4,550 × 1,700 × 1,470 mm", "2,700 mm", "1,140 kg", "185/70R14", "14インチ", "ストラット式", "シルバーメタリック", "パールマイカ", "spec-tag", "10.46 kg/ps", "79.17 kg/kg・m", "ハンドル位置: 右", "75 km/h", "★★★★★ (5)"):
                 self.assertIn(expected, spec_html)
