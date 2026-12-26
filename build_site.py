@@ -19,6 +19,7 @@ SOURCE_URL_MODEL_RE = re.compile(r"/catalog/[a-z0-9_-]+/([a-z0-9_-]+)/")
 SAFE_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
 SITEMAP_CHUNK_SIZE = 45000
 HOT_SEARCH_WORDS = ("AE86", "RPS13", "PP1", "EG6", "JZA80", "AT210", "FD3S", "BNR32", "S15", "DC2")
+FEATURE_SEARCH_TAGS = ("FR", "4WD", "MT", "ターボ", "DOHC", "4気筒", "フルハイブリッド", "5ナンバー", "3ナンバー", "軽自動車", "貨物")
 MAKER_NAMES_JA = {
     "toyota": "トヨタ",
     "lexus": "レクサス",
@@ -353,12 +354,17 @@ def build_site(
         f'<a class="hot-tag" data-query="{html.escape(w)}" href="{html.escape(base_path)}/?q={html.escape(w)}">{html.escape(w)}</a>'
         for w in HOT_SEARCH_WORDS
     )
+    feature_links = " ".join(
+        f'<a class="hot-tag" data-query="{html.escape(w)}" href="{html.escape(base_path)}/?q={html.escape(w)}">{html.escape(w)}</a>'
+        for w in FEATURE_SEARCH_TAGS
+    )
     top_body = f"""
     <h1>自動車スペックデータベース</h1>
     <section class="search-box">
-      <label for="cardata-search"><strong>フリーワード検索</strong>（メーカー・車種・型式・グレード）</label>
-      <input id="cardata-search" type="search" data-base="{html.escape(base_path)}" placeholder="例: toyota / E-AT210 / 1.6 GT / カリーナ">
+      <label for="cardata-search"><strong>フリーワード検索</strong>（メーカー・車種・型式・グレード・特徴タグ）</label>
+      <input id="cardata-search" type="search" data-base="{html.escape(base_path)}" placeholder="例: toyota / E-AT210 / FR MT / ターボ / カリーナ">
       <div class="hot-tags"><span class="meta">HOT検索:</span> {hot_links}</div>
+      <div class="hot-tags"><span class="meta">特徴タグ:</span> {feature_links}</div>
       <div id="search-results"></div>
     </section>
     <h2>メーカー一覧（{len(by_maker)} メーカー / {len(grades)} グレード）</h2>
@@ -471,11 +477,19 @@ def build_site(
                 )
 
                 # グレード個別ページ
+                extra: dict = {}
+                if g.get("extra_specs_json"):
+                    try:
+                        extra = json.loads(g["extra_specs_json"])
+                    except Exception:
+                        extra = {}
+                ftags_str = " ".join(str(t) for t in (extra.get("feature_tags") or []))
+                trans_str = g.get("transmission") or ""
                 sitemap_urls.append(f"/{maker}/{m_slug}/{g_slug}/")
                 search_items.append(
                     {
                         "t": f"{maker_label} {m_label} {g['grade_name']}",
-                        "s": f"{g['model_code']} / {g['sales_start_ym'] or '-'}",
+                        "s": " ".join(p for p in (g["model_code"], g["sales_start_ym"] or "-", trans_str, ftags_str) if p),
                         "p": f"/{maker}/{m_slug}/{g_slug}/",
                     }
                 )
@@ -493,13 +507,6 @@ def build_site(
                     tire_str = f"前: {tire_f} / 後: {tire_r}"
                 else:
                     tire_str = tire_f or tire_r or "-"
-
-                extra: dict = {}
-                if g.get("extra_specs_json"):
-                    try:
-                        extra = json.loads(g["extra_specs_json"])
-                    except Exception:
-                        extra = {}
 
                 tags_html = ""
                 if extra.get("feature_tags"):
