@@ -196,6 +196,11 @@ class TestBuildAndDeploy(unittest.TestCase):
                 spec_html = fp.read()
             for expected in ("1NZ-FE", "109ps", "4,550 × 1,700 × 1,470 mm", "2,700 mm", "1,140 kg", "185/70R14", "14インチ", "ストラット式", "シルバーメタリック", "パールマイカ", "spec-tag", "10.46 kg/ps", "79.17 kg/kg・m", "ハンドル位置: 右", "75 km/h", "★★★★★ (5)"):
                 self.assertIn(expected, spec_html)
+            with open(os.path.join(out_dir, "assets", "search-index.json"), encoding="utf-8") as fp:
+                s_idx = json.load(fp)
+            self.assertTrue(any("DOHC" in item["s"] for item in s_idx))
+            with open(os.path.join(out_dir, "index.html"), encoding="utf-8") as fp:
+                self.assertIn("特徴タグ:", fp.read())
 
     def test_deploy_r2_hash_diff_and_max_files(self):
         with tempfile.TemporaryDirectory() as tmpdir:
