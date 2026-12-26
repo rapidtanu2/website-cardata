@@ -73,6 +73,31 @@ def extract_model_slug(row: dict) -> str:
     return slugify(row.get("model_code") or "model")
 
 
+def assign_grade_slugs(grades: list[dict]) -> None:
+    """各 (maker_slug, model_slug) 内でグレード名+型式ベースの一意な URL スラッグを割り当てる。"""
+    used_per_model: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for g in grades:
+        key = (g["maker_slug"], g["_model_slug"])
+        used = used_per_model[key]
+        g_part = slugify(g.get("grade_name") or "", fallback="")
+        c_part = slugify(g.get("model_code") or "", fallback="")
+        base = f"{g_part}-{c_part}".strip("-") if (g_part or c_part) else slugify(g["spec_id"], fallback=g["spec_id"])
+
+        cand = base
+        if cand in used and g.get("sales_start_ym"):
+            ym_part = slugify(str(g["sales_start_ym"]), fallback="")
+            if ym_part:
+                cand = f"{base}-{ym_part}"
+        if cand in used:
+            cand = f"{base}-{slugify(g['spec_id'][-4:], fallback=g['spec_id'][-4:])}"
+        suffix = 2
+        while cand in used:
+            cand = f"{base}-{suffix}"
+            suffix += 1
+        used.add(cand)
+        g["_grade_slug"] = cand
+
+
 def extract_grade_slug(row: dict) -> str:
     """不変 spec_id ベースの一意なグレードスラッグを返す。"""
     return slugify(row["spec_id"], fallback=row["spec_id"])
@@ -301,10 +326,12 @@ def build_site(
     by_maker_code: dict[tuple[str, str], list[dict]] = defaultdict(list)
 
     for g in grades:
-        maker = g["maker_slug"]
         m_slug = extract_model_slug(g)
         g["_model_slug"] = m_slug
-        g["_grade_slug"] = extract_grade_slug(g)
+    assign_grade_slugs(grades)
+    for g in grades:
+        maker = g["maker_slug"]
+        m_slug = g["_model_slug"]
         by_maker[maker].append(g)
         by_maker_model[(maker, m_slug)].append(g)
         by_maker_code[(maker, g["model_code"])].append(g)
@@ -622,6 +649,18 @@ def build_site(
                         json_ld=[car_ld],
                     ),
                 )
+                legacy_slug = extract_grade_slug(g)
+                if legacy_slug != g_slug:
+                    new_rel = f"../{g_slug}/"
+                    new_abs = f"{base_url}/{maker}/{m_slug}/{g_slug}/"
+                    redir_html = (
+                        f'<!doctype html><html lang="ja"><head><meta charset="utf-8">'
+                        f'<meta http-equiv="refresh" content="0; url={html.escape(new_rel)}">'
+                        f'<link rel="canonical" href="{html.escape(new_abs)}">'
+                        f'<title>移動しました</title></head>'
+                        f'<body><p><a href="{html.escape(new_rel)}">{html.escape(maker_label)} {html.escape(m_label)} {html.escape(g["grade_name"])}</a> へ移動しました。</p></body></html>'
+                    )
+                    write_html(out_dir, f"{maker}/{m_slug}/{legacy_slug}/index.html", redir_html)
 
             sorted_gens = sorted(
                 gen_groups.keys(),
