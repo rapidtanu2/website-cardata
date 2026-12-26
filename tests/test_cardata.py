@@ -174,7 +174,7 @@ class TestBuildAndDeploy(unittest.TestCase):
                   ('spec_gen1', 1, 'toyota', 'アリオン', 'CBA-NZT240', '1.5 A15', '2001-12',
                    'F001', '1NZ-FE', 'なし', '109ps', '141（14.4）/4200',
                    4550, 1700, 1470, 2700, 1140, '185/70R14', '14インチ',
-                   '{"suspension_front":"ストラット式","suspension_rear":"トーションビーム式","steering_position":"右","power_weight_ratio":10.46,"torque_weight_ratio":79.17,"km77_elk_kmh":75,"km77_url":"https://www.km77.com/test","ncap_stars":5,"ncap_score":"95/100","ncap_url":"https://www.nasva.go.jp/mamoru/","colors_standard":"シルバーメタリック","colors_option":"パールマイカ","feature_tags":["直列","4気筒","DOHC"]}',
+                   '{"suspension_front":"ストラット式","suspension_rear":"トーションビーム式","steering_position":"右","power_weight_ratio":10.46,"torque_weight_ratio":79.17,"elk_test_kmh":75,"elk_test_source":"Teknikens Varld","elk_test_url":"https://teknikensvarld.expressen.se/algtest/","ncap_stars":5,"ncap_score":"95/100","ncap_url":"https://www.nasva.go.jp/mamoru/","colors_standard":"シルバーメタリック","colors_option":"パールマイカ","feature_tags":["直列","4気筒","DOHC"]}',
                    'https://www.carsensor.net/catalog/toyota/allion/F001/M001G019/'),
                   ('spec_gen2', 1, 'toyota', 'アリオン', 'DBA-NZT260', 'A15', '2007-06',
                    'F002', '1NZ-FE', 'なし', '110ps', '140（14.3）/4400',

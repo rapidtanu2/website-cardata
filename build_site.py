@@ -535,13 +535,17 @@ def build_site(
                 accel_str = fmt_val(extra.get("accel_0_100_sec"), " 秒")
                 top_spd_str = fmt_val(extra.get("top_speed_kmh"), " km/h")
 
-                km77_spd = fmt_val(extra.get("km77_elk_kmh"), " km/h")
+                km77_spd = extra.get("km77_elk_kmh")
                 km77_url = extra.get("km77_url")
-                km77_html = (
-                    f'{html.escape(km77_spd)} (<a href="{html.escape(km77_url)}" target="_blank" rel="noopener">km77</a>)'
-                    if km77_url
-                    else html.escape(km77_spd)
-                )
+                elk_spd = extra.get("elk_test_kmh") or km77_spd
+                elk_url = extra.get("elk_test_url") or km77_url
+                elk_src = extra.get("elk_test_source") or ("km77" if km77_spd or km77_url else "")
+                elk_spd_str = fmt_val(elk_spd, " km/h")
+                if elk_url:
+                    lbl = elk_src or "詳細"
+                    km77_html = f'{html.escape(elk_spd_str)} (<a href="{html.escape(elk_url)}" target="_blank" rel="noopener">{html.escape(lbl)}</a>)'
+                else:
+                    km77_html = html.escape(elk_spd_str)
 
                 ncap_stars = extra.get("ncap_stars")
                 ncap_score = extra.get("ncap_score")
@@ -615,7 +619,7 @@ def build_site(
                   <tr><th>快適・外装装備</th><td>{html.escape(comfort_str)}</td></tr>
                   <tr><th>先進安全装備（ADAS）</th><td>{html.escape(adas_str)}</td></tr>
                   <tr><th>自動車アセスメント（JNCAP等）</th><td>{ncap_body}</td></tr>
-                  <tr><th>km77 エルクテスト</th><td>{km77_html}</td></tr>
+                  <tr><th>エルクテスト</th><td>{km77_html}</td></tr>
                 </table>
                 """
                 car_ld = {
